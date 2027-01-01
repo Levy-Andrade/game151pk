@@ -1,6 +1,7 @@
 import cruEspecies from '../dados/especies.json'
 import cruGolpes from '../dados/golpes.json'
 import cruTipos from '../dados/tipos.json'
+import cruFormas from '../dados/formas.json'
 
 export type Tipo = 'normal' | 'fighting' | 'flying' | 'poison' | 'ground' | 'rock' | 'bug' | 'ghost' | 'steel' | 'fire' | 'water' | 'grass' | 'electric' | 'psychic' | 'ice' | 'dragon' | 'dark' | 'fairy'
 export type Atributo = 'hp' | 'atq' | 'def' | 'eatq' | 'edef' | 'vel'
@@ -47,6 +48,10 @@ export interface Golpe {
   cura?: number
   critico?: number
   vezes?: [number, number]
+  /** Golpe Z ou golpe Max, criado na hora a partir de um golpe comum */
+  especial?: 'z' | 'max'
+  /** Efeito próprio de um golpe G-Max */
+  gmax?: 'residuo' | 'telas' | 'cura' | 'varre' | 'limpa' | 'foco' | 'sorteia'
 }
 
 export const ESPECIES = cruEspecies as unknown as Especie[]
@@ -58,8 +63,13 @@ export const TIPOS = Object.keys(TABELA) as Tipo[]
 export const DEBATER = 165
 GOLPES[DEBATER] = { nome: 'Struggle', tipo: 'normal', poder: 50, pp: 1, precisao: null, fis: true, esp: 'debater', dreno: -25 }
 
+/** Mega ou Gigantamax: muda tipo, atributos e aparência durante a batalha */
+export interface Forma extends Especie { de: number; mec: 'mega' | 'giga' }
+export const FORMAS = (cruFormas as unknown as Forma[]).map((f): Forma => ({ ...f, ger: ESPECIES[f.de - 1]!.ger, altura: 0, aprende: [], mt: [] }))
+const POR_ID = new Map<number, Especie>(FORMAS.map((f) => [f.id, f]))
+
 export function especie(id: number): Especie {
-  const e = ESPECIES[id - 1]
+  const e = ESPECIES[id - 1] ?? POR_ID.get(id)
   if (!e) throw new Error(`Pokémon ${id} não existe`)
   return e
 }

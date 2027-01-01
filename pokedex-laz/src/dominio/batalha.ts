@@ -1,5 +1,6 @@
-import { DEBATER, NOME_ATRIBUTO, eficacia, especie, golpe, IDS_GOLPES, type Estagio, type Golpe, type Status, type Tipo } from './dados'
+import { DEBATER, NOME_ATRIBUTO, NOME_TIPO, eficacia, especie, golpe, IDS_GOLPES, type Estagio, type Golpe, type Status, type Tipo } from './dados'
 import { atributos, vidaMax, type GolpeSabido, type Lutador } from './lutador'
+import { gigaDe, golpeMax, golpeZ, nomeMec, podeVirarZ, type TipoMec } from './mecanicas'
 import { entre, escolha, type Sorte } from './sorte'
 
 /**
@@ -27,6 +28,8 @@ export interface Volatil {
   turnos: number
   /** Último dano recebido neste turno, para Counter e parecidos */
   levou: { d: number; fis: boolean } | null
+  /** Turnos que ainda perde vida por um golpe G-Max */
+  residuo: number
   /** Ditto: aparência, atributos e golpes copiados */
   forma: { especie: number; golpes: GolpeSabido[] } | null
 }
@@ -39,22 +42,25 @@ export interface Batalha {
   /** Do ponto de vista do lado 0 */
   fim: null | 'vitoria' | 'derrota'
 }
-export type Acao = { tipo: 'golpe'; i: number } | { tipo: 'trocar'; i: number }
+/** `mec`: usar a mecânica especial deste Pokémon junto com o golpe */
+export type Acao = { tipo: 'golpe'; i: number; mec?: true } | { tipo: 'trocar'; i: number }
 
 export type Evento =
   /** `outro` é a mesma frase vista pelo lado 1 */
   | { e: 'texto'; t: string; outro: string }
-  | { e: 'golpe'; lado: L; tipo: Tipo; fisico: boolean; dano: boolean }
+  | { e: 'golpe'; lado: L; tipo: Tipo; fisico: boolean; dano: boolean; especial?: 'z' | 'max' }
   | { e: 'vida'; lado: L; hp: number; tom: 'dano' | 'cura' }
   | { e: 'status'; lado: L; status: Status | null }
-  | { e: 'entra'; lado: L; i: number; hp: number; status: Status | null }
+  | { e: 'entra'; lado: L; i: number; hp: number; max: number; especie: number; tera: Tipo | null; status: Status | null }
   | { e: 'some'; lado: L; some: boolean }
   | { e: 'forma'; lado: L; especie: number }
   | { e: 'desmaia'; lado: L }
+  /** Usou a mecânica, ou o Dynamax acabou (`t` é null) */
+  | { e: 'mec'; lado: L; t: TipoMec | null; especie: number; tera: Tipo | null; hp: number; max: number }
 
 export const novoVolatil = (): Volatil => ({
   estagios: { atq: 0, def: 0, eatq: 0, edef: 0, vel: 0, pre: 0, eva: 0 }, confuso: 0, preso: 0, semente: false, foco: false,
-  carrega: 0, some: false, recarrega: false, furia: null, protegido: false, protecoes: 0, recuou: false, toxina: 0, turnos: 0, levou: null, forma: null,
+  carrega: 0, some: false, recarrega: false, furia: null, protegido: false, protecoes: 0, recuou: false, toxina: 0, turnos: 0, levou: null, residuo: 0, forma: null,
 })
 export const primeiroVivo = (time: Lutador[]) => time.findIndex((l) => l.hp > 0)
 export interface Jogador { nome: string; time: Lutador[] }
@@ -63,19 +69,50 @@ export function iniciar(meu: Jogador, outro: Jogador): Batalha {
   return { lados: [lado(meu), lado(outro)], turno: 1, precisaTrocar: [false, false], fim: null }
 }
 export const ativo = (l: Lado) => l.time[l.ativo]!
-export const aparencia = (l: Lado) => l.vol.forma?.especie ?? ativo(l).especie
+export const aparencia = (l: Lado) => l.vol.forma?.especie ?? ativo(l).virou ?? ativo(l).especie
+/** Tipos de defesa agora: a Terastal troca todos por um só */
+export const tiposDe = (l: Lado): Tipo[] => { const t = ativo(l).tera; return t ? [t] : especie(aparencia(l)).tipos }
 export const golpesAtuais = (l: Lado) => l.vol.forma?.golpes ?? ativo(l).golpes
 export const temGolpe = (l: Lado) => golpesAtuais(l).some((g) => g.pp > 0)
 /** Golpe em andamento: o jogador não escolhe neste turno. */
 export const obrigado = (l: Lado) => l.vol.recarrega || !!l.vol.carrega || !!l.vol.furia
 
-export function efeito(g: Golpe, tipo: Tipo, id: number) {
+/** O golpe como sai agora: comum, Max ou Z. */
+export function golpeDe(l: Lado, id: number, z = false): Golpe {
+  const g = golpe(id), a = ativo(l)
+  if (g.esp === 'debater') return g
+  if (a.dina) return golpeMax(g, podeVirarZ(id), a.mec?.t === 'dina' && a.mec.giga ? a.especie : null)
+  return z && podeVirarZ(id) ? golpeZ(g) : g
+}
+/** Ainda tem uma mecânica para usar agora? */
+export function temMec(l: Lado) {
+  const a = ativo(l)
+  return !!a.mec && !a.usou && a.hp > 0 && !l.vol.forma && !obrigado(l)
+}
+/** O golpe como vai sair se o poder for usado junto: serve para a tela mostrar antes. */
+export function golpePrevisto(l: Lado, id: number, armado: boolean): Golpe {
+  const a = ativo(l), t = armado ? a.mec?.t : undefined
+  if (t === 'dina') return golpeDe({ ...l, time: l.time.map((x) => (x === a ? { ...a, dina: 3 } : x)) }, id)
+  return golpeDe(l, id, t === 'z')
+}
+export function podeAtivar(l: Lado, i: number) {
+  const s = golpesAtuais(l)[i]
+  return temMec(l) && !!s && s.pp > 0 && (ativo(l).mec!.t !== 'z' || podeVirarZ(s.id))
+}
+
+/** Quanto o golpe rende contra este alvo, já com Terastal e Mega. */
+export function efeito(g: Golpe, alvo: Lado) {
   if (g.esp === 'debater') return 1
-  const e = especie(id)
+  const e = especie(aparencia(alvo)), tipos = tiposDe(alvo), tipo = g.tipo
   if (tipo === 'ground' && e.flutua) return 0
-  const v = g.esp === 'seca' ? e.tipos.reduce((x, t) => x * (t === 'water' ? 2 : eficacia(tipo, [t])), 1) : eficacia(tipo, e.tipos)
+  const v = g.esp === 'seca' ? tipos.reduce((x, t) => x * (t === 'water' ? 2 : eficacia(tipo, [t])), 1) : eficacia(tipo, tipos)
   /* Shedinja só leva dano de golpe super efetivo */
   return e.guarda && v <= 1 ? 0 : v
+}
+/** Bônus por usar golpe do próprio tipo: 1,5; com a Terastal no mesmo tipo de antes, 2. */
+function bonusTipo(l: Lado, tipo: Tipo) {
+  const de = especie(aparencia(l)).tipos.includes(tipo)
+  return ativo(l).tera === tipo ? (de ? 2 : 1.5) : de ? 1.5 : 1
 }
 const multi = (n: number) => (n >= 0 ? (2 + n) / 2 : 2 / (2 - n))
 const multiPre = (n: number) => (n >= 0 ? (3 + n) / 3 : 3 / (3 - n))
@@ -84,7 +121,7 @@ const multiPre = (n: number) => (n >= 0 ? (3 + n) / 3 : 3 / (3 - n))
 function valores(l: Lado) {
   const a = ativo(l)
   if (!l.vol.forma) return atributos(a)
-  return { ...atributos({ ...a, especie: l.vol.forma.especie }), hp: vidaMax(a) }
+  return { ...atributos({ especie: l.vol.forma.especie, nivel: a.nivel }), hp: vidaMax(a) }
 }
 export function velocidade(l: Lado) {
   return Math.floor(valores(l).vel * multi(l.vol.estagios.vel) * (ativo(l).status === 'par' ? 0.5 : 1))
@@ -92,6 +129,7 @@ export function velocidade(l: Lado) {
 
 /** Dano de um golpe comum. `sorteio` vai de 0,85 a 1. */
 export function dano(at: Lado, df: Lado, g: Golpe, poder: number, critico: boolean, sorteio: number) {
+  if (poder < 60 && g.esp !== 'debater' && ativo(at).tera === g.tipo) poder = 60
   const a = ativo(at), fis = !!g.fis
   const va = valores(at), vd = valores(df)
   const ka = g.esp === 'corpo' ? 'def' : fis ? 'atq' : 'eatq', kd = fis || g.esp === 'psico' ? 'def' : 'edef'
@@ -104,8 +142,8 @@ export function dano(at: Lado, df: Lado, g: Golpe, poder: number, critico: boole
   if (fis && a.status === 'que' && g.esp !== 'fachada') d = Math.floor(d / 2)
   if (!critico && (fis ? df.refletir : df.luz)) d = Math.floor(d / 2)
   if (critico) d = Math.floor(d * 1.5)
-  if (g.esp !== 'debater' && especie(aparencia(at)).tipos.includes(g.tipo)) d = Math.floor(d * 1.5)
-  const ef = efeito(g, g.tipo, aparencia(df))
+  if (g.esp !== 'debater') d = Math.floor(d * bonusTipo(at, g.tipo))
+  const ef = efeito(g, df)
   return ef === 0 ? 0 : Math.max(1, Math.floor(Math.floor(d * ef) * sorteio))
 }
 
@@ -161,6 +199,7 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
     const a = ativo(b.lados[l])
     if (a.hp > 0) return false
     a.status = null
+    if (a.dina) encolher(a)
     ev.push({ e: 'desmaia', lado: l })
     diz(`${nome(l)} desmaiou!`)
     return true
@@ -179,7 +218,7 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
   }
 
   function adoecer(l: L, s: NonNullable<Golpe['status']>, tipoGolpe: Tipo, avisaFalha: boolean) {
-    const lado = b.lados[l], a = ativo(lado), tipos = especie(aparencia(lado)).tipos
+    const lado = b.lados[l], a = ativo(lado), tipos = tiposDe(lado)
     const falha = () => { if (avisaFalha) diz('Mas não funcionou!') }
     if (a.hp <= 0) return
     if (s === 'confuso') { if (lado.vol.confuso) return falha(); lado.vol.confuso = entre(2, 5, sorte); diz(`${nome(l)} ficou confuso!`); return }
@@ -205,7 +244,7 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
       if (sorte() >= 0.2) { diz(`${nome(l)} está congelado!`); return false }
       poeStatus(l, null); diz(`${nome(l)} descongelou!`)
     }
-    if (v.recuou) { diz(`${nome(l)} recuou de medo!`); return false }
+    if (v.recuou && !a.dina) { diz(`${nome(l)} recuou de medo!`); return false }
     if (v.confuso) {
       if (--v.confuso === 0) diz(`${nome(l)} não está mais confuso!`)
       else {
@@ -239,7 +278,9 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
       const sabido = golpesAtuais(eu)[acao.i]
       if (sabido && sabido.pp > 0) { sabido.pp--; id = sabido.id } else id = DEBATER
     }
-    let g = golpe(id)
+    const z = !!acao.mec && a.mec?.t === 'z' && podeVirarZ(id) && id !== DEBATER && !a.usou
+    let g = golpeDe(eu, id, z)
+    if (z) { a.usou = true; diz(`${nome(l)} se cercou do Poder Z!`); ev.push({ e: 'mec', lado: l, t: 'z', especie: aparencia(eu), tera: a.tera ?? null, hp: a.hp, max: vidaMax(a) }) }
     diz(`${nome(l)} usou ${g.nome}!`)
     if (g.esp === 'metronomo') {
       id = escolha(IDS_GOLPES.filter((x) => x !== DEBATER && !DANO_FIXO.has(golpe(x).esp ?? '') && !['metronomo', 'transformar', 'surpresa', 'primeira'].includes(golpe(x).esp ?? '')), sorte)
@@ -261,7 +302,7 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
     const explodiu = () => { if (g.esp === 'explode') vida(l, 0, 'dano'); else if (g.esp === 'sacrificio') vida(l, a.hp - Math.ceil(vidaMax(a) / 2), 'dano') }
     if (contraOutro) {
       if (caido(o)) { diz('Mas não havia ninguém para acertar!'); return }
-      if (ele.vol.protegido) { diz(`${nome(o)} se protegeu!`); explodiu(); if (caido(l)) caiu(l); return }
+      if (ele.vol.protegido && !g.especial) { diz(`${nome(o)} se protegeu!`); explodiu(); if (caido(l)) caiu(l); return }
       const passa = ele.vol.some ? 0 : g.precisao === null ? 1 : (g.precisao / 100) * multiPre(v.estagios.pre) / multiPre(ele.vol.estagios.eva)
       if (sorte() >= passa) {
         diz(`${nome(l)} errou o ataque!`)
@@ -275,11 +316,13 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
 
     const levou = v.levou
     if ((g.esp === 'surpresa' && (agiu.has(o) || !atacaDepois(o))) || (g.esp === 'primeira' && v.turnos > 0) || (g.esp === 'revida' && !levou?.fis) || (g.esp === 'espelha' && (!levou || levou.fis)) || (g.esp === 'devolve' && !levou)) { diz('Mas não funcionou!'); return }
-    const fixo = { nivel: a.nivel, fixo20: 20, fixo40: 40, metade: Math.max(1, Math.floor(ativo(ele).hp / 2)), revida: (levou?.d ?? 0) * 2, espelha: (levou?.d ?? 0) * 2, devolve: Math.floor((levou?.d ?? 0) * 1.5) }[g.esp ?? '']
+    const fixo = g.especial ? undefined : { nivel: a.nivel, fixo20: 20, fixo40: 40, metade: Math.max(1, Math.floor(ativo(ele).hp / 2)), revida: (levou?.d ?? 0) * 2, espelha: (levou?.d ?? 0) * 2, devolve: Math.floor((levou?.d ?? 0) * 1.5) }[g.esp ?? '']
     const { poder, aviso } = poderDe(g, eu, ele, sorte)
+    /* Golpe Z e golpe Max atravessam a proteção, mas fracos */
+    const segurou = ele.vol.protegido
     if (poder || fixo !== undefined) {
       if (aviso) diz(aviso)
-      const ef = efeito(g, g.tipo, aparencia(ele))
+      const ef = efeito(g, ele)
       if (g.esp === 'sonho' && ativo(ele).status !== 'son') { diz('Mas não funcionou!'); return }
       if (ef === 0) { diz(`Não afeta ${nome(o)}…`); v.furia = null; explodiu(); if (caido(l)) caiu(l); return }
       let vezes = 1
@@ -290,13 +333,15 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
         const critico = fixo === undefined && g.esp !== 'debater' && sorte() < [1 / 24, 1 / 8, 1 / 2, 1][Math.min(3, nivelCrit)]!
         const alvo = ativo(ele)
         let d = fixo ?? dano(eu, ele, g, poder, critico, 0.85 + sorte() * 0.15)
+        if (segurou) d = Math.max(1, Math.floor(d / 4))
         d = Math.min(d, alvo.hp)
         if (g.esp === 'poupa' && d >= alvo.hp) d = alvo.hp - 1
-        ev.push({ e: 'golpe', lado: l, tipo: g.tipo, fisico: !!g.fis, dano: true })
+        ev.push({ e: 'golpe', lado: l, tipo: g.tipo, fisico: !!g.fis, dano: true, especial: g.especial })
         vida(o, alvo.hp - d, 'dano')
         ele.vol.levou = { d: d + (ele.vol.levou?.d ?? 0), fis: !!g.fis }
         total += d; foi++; critou ||= critico
       }
+      if (segurou) diz(`${nome(o)} se protegeu, mas não segurou tudo!`)
       if (critou) diz('Golpe crítico!')
       if (fixo === undefined && ef > 1) diz('É super efetivo!')
       else if (fixo === undefined && ef < 1) diz('Não foi muito efetivo…')
@@ -314,6 +359,7 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
         if (g.altera && !g.proprio && sorte() * 100 < (g.chanceAltera ?? 100)) alterar(o, g.altera)
       }
       if (g.altera && g.proprio && !caido(l) && sorte() * 100 < (g.chanceAltera ?? 100)) alterar(l, g.altera)
+      if (g.gmax) efeitoGmax(l, g)
       if (g.esp === 'furia') {
         v.furia ??= { id, voltas: entre(2, 3, sorte) }
         if (--v.furia.voltas <= 0) { v.furia = null; adoecer(l, 'confuso', 'normal', false) }
@@ -354,11 +400,39 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
       return
     }
     if (g.status) {
-      if (efeito(g, g.tipo, aparencia(ele)) === 0) diz(`Não afeta ${nome(o)}…`)
+      if (efeito(g, ele) === 0) diz(`Não afeta ${nome(o)}…`)
       else { const antes = ativo(ele).status; adoecer(o, g.status, g.tipo, true); if (g.esp === 'grave' && !antes && ativo(ele).status) ele.vol.toxina = 1 }
       return
     }
     if (g.altera) alterar(g.proprio ? l : o, g.altera)
+  }
+
+  /** Dynamax acabou: metade da vida e a forma de antes. */
+  function encolher(a: Lutador) { a.hp = Math.ceil(a.hp / 2); a.dina = 0; if (a.mec?.t === 'dina') delete a.virou }
+
+  function efeitoGmax(l: L, g: Golpe) {
+    const o: L = l === 0 ? 1 : 0, eu = b.lados[l], ele = b.lados[o], a = ativo(eu)
+    switch (g.gmax) {
+      case 'residuo': if (!caido(o) && !tiposDe(ele).includes(g.tipo)) { ele.vol.residuo = 4; diz(`${nome(o)} ficou cercado pelo ${g.nome}!`) } return
+      case 'telas': eu.refletir = eu.luz = 5; diz('As defesas do time aumentaram!'); return
+      case 'cura': if (a.hp < vidaMax(a)) { vida(l, a.hp + Math.floor(vidaMax(a) / 6), 'cura'); diz(`${nome(l)} recuperou vida!`) } return
+      case 'varre': if (ele.refletir || ele.luz) { ele.refletir = ele.luz = 0; diz('As defesas do outro time sumiram!') } return
+      case 'limpa': if (eu.time.some((x) => x.status)) { eu.time.forEach((x) => { x.status = null }); poeStatus(l, null); diz('O time se curou de todos os problemas!') } return
+      case 'foco': if (!eu.vol.foco) { eu.vol.foco = true; diz(`${nome(l)} está concentrado!`) } return
+      case 'sorteia': if (!caido(o)) adoecer(o, escolha(['par', 'ven', 'son'] as const, sorte), g.tipo, false); return
+    }
+  }
+
+  /** Mega, Dynamax e Terastal acontecem antes dos golpes; o Golpe Z sai na hora do ataque. */
+  function ativar(l: L) {
+    const lado = b.lados[l], a = ativo(lado), m = a.mec!
+    if (m.t === 'z') return
+    a.usou = true
+    if (m.t === 'mega') a.virou = m.forma
+    if (m.t === 'tera') a.tera = m.tipo
+    if (m.t === 'dina') { const antes = vidaMax(a); a.dina = 3; if (vidaMax(a) > antes) a.hp *= 2; if (m.giga) a.virou = gigaDe(a.especie)!.id }
+    diz(m.t === 'mega' ? `${nome(l)} se transformou em ${nomeMec(m)}!` : m.t === 'tera' ? `${nome(l)} terastalizou no tipo ${NOME_TIPO[m.tipo]}!` : `${nome(l)} cresceu e está em ${nomeMec(m)}!`)
+    ev.push({ e: 'mec', lado: l, t: m.t, especie: aparencia(lado), tera: a.tera ?? null, hp: a.hp, max: vidaMax(a) })
   }
 
   /** O outro lado ainda vai usar um golpe que machuca neste turno? */
@@ -366,7 +440,7 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
     const ac = acoes[l]
     if (ac.tipo !== 'golpe') return false
     const s = golpesAtuais(b.lados[l])[ac.i]
-    const g = s && golpe(s.id)
+    const g = s && golpeDe(b.lados[l], s.id)
     return !g || !!g.poder || FORCA_VARIAVEL.has(g.esp ?? '') || DANO_FIXO.has(g.esp ?? '')
   }
 
@@ -379,9 +453,12 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
     diz(l === 0 ? `Volta, ${sai}!` : `${b.lados[1].nome} trocou de Pokémon!`, l === 1 ? `Volta, ${sai}!` : `${b.lados[0].nome} trocou de Pokémon!`)
     entra(l, ac.i)
   }
+  const usaMec = ([0, 1] as L[]).filter((l) => { const ac = acoes[l]; return ac.tipo === 'golpe' && ac.mec && podeAtivar(b.lados[l], ac.i) })
+  if (usaMec.length === 2 && velocidade(b.lados[1]) > velocidade(b.lados[0])) usaMec.reverse()
+  usaMec.forEach(ativar)
   const quem = ([0, 1] as L[]).filter((l) => acoes[l].tipo === 'golpe')
   if (quem.length === 2) {
-    const pri = (l: L) => { const lado = b.lados[l]; const ac = acoes[l]; const s = ac.tipo === 'golpe' && !obrigado(lado) ? golpesAtuais(lado)[ac.i] : undefined; return s && s.pp > 0 ? golpe(s.id).prioridade ?? 0 : 0 }
+    const pri = (l: L) => { const lado = b.lados[l]; const ac = acoes[l]; const s = ac.tipo === 'golpe' && !obrigado(lado) ? golpesAtuais(lado)[ac.i] : undefined; return s && s.pp > 0 ? golpeDe(lado, s.id, ac.tipo === 'golpe' && !!ac.mec && ativo(lado).mec?.t === 'z').prioridade ?? 0 : 0 }
     const dp = pri(1) - pri(0), dv = velocidade(b.lados[1]) - velocidade(b.lados[0])
     if (dp > 0 || (dp === 0 && (dv > 0 || (dv === 0 && sorte() < 0.5)))) quem.reverse()
   }
@@ -411,6 +488,13 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
       if (lado.vol.preso === 0) diz(`${nome(l)} se soltou!`)
       else { diz(`${nome(l)} continua preso!`); vida(l, a.hp - oitavo, 'dano'); caiu(l) }
     }
+    if (!caido(l) && lado.vol.residuo) { lado.vol.residuo--; diz(`${nome(l)} sofre com o golpe G-Max!`); vida(l, a.hp - Math.max(1, Math.floor(vidaMax(a) / 6)), 'dano'); caiu(l) }
+    if (!caido(l) && a.dina && --a.dina === 0) {
+      a.dina = 1
+      encolher(a)
+      ev.push({ e: 'mec', lado: l, t: null, especie: aparencia(lado), tera: a.tera ?? null, hp: a.hp, max: vidaMax(a) })
+      diz(`${nome(l)} voltou ao tamanho normal!`)
+    }
     if (lado.refletir) lado.refletir--
     if (lado.luz) lado.luz--
     lado.vol.turnos++
@@ -430,22 +514,24 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
 
 /** Troca quem está em campo e devolve o que contar. */
 function colocar(b: Batalha, l: L, i: number): Evento[] {
-  const lado = b.lados[l]
+  const lado = b.lados[l], sai = ativo(lado)
+  /* Sair de campo acaba com o Dynamax */
+  if (sai.dina) { sai.hp = Math.ceil(sai.hp / 2); sai.dina = 0; if (sai.mec?.t === 'dina') delete sai.virou }
   lado.ativo = i
   lado.vol = novoVolatil()
   b.lados[l === 0 ? 1 : 0].vol.preso = 0
   const a = ativo(lado), n = especie(a.especie).nome
   const meu = `Vai, ${n}!`, dele = `${lado.nome} chamou ${n}!`
-  return [{ e: 'entra', lado: l, i, hp: a.hp, status: a.status }, { e: 'texto', t: l === 0 ? meu : dele, outro: l === 0 ? dele : meu }]
+  return [{ e: 'entra', lado: l, i, hp: a.hp, max: vidaMax(a), especie: aparencia(lado), tera: a.tera ?? null, status: a.status }, { e: 'texto', t: l === 0 ? meu : dele, outro: l === 0 ? dele : meu }]
 }
 
 /** Quem leva vantagem de tipo contra o adversário atual: é a escolha do computador. */
 export function melhorTroca(b: Batalha, l: L) {
-  const alvo = especie(aparencia(b.lados[l === 0 ? 1 : 0])).tipos
+  const alvo = tiposDe(b.lados[l === 0 ? 1 : 0])
   let melhor = -1, nota = -1
   b.lados[l].time.forEach((x, i) => {
     if (x.hp <= 0 || i === b.lados[l].ativo) return
-    const tipos = especie(x.especie).tipos
+    const tipos = x.tera ? [x.tera] : especie(x.virou ?? x.especie).tipos
     const n = Math.max(...tipos.map((t) => eficacia(t, alvo))) - Math.max(...alvo.map((t) => eficacia(t, tipos))) / 2
     if (melhor < 0 || n > nota) { nota = n; melhor = i }
   })
@@ -477,6 +563,7 @@ export function espelhar(b: Batalha, eventos: Evento[]): { batalha: Batalha; eve
 export function acaoValida(b: Batalha, l: L, a: unknown): a is Acao {
   const x = a as Acao, lado = b.lados[l]
   if (!x || !Number.isInteger(x.i) || b.fim) return false
+  if (x.tipo === 'golpe' && x.mec !== undefined && !(x.mec === true && podeAtivar(lado, x.i))) return false
   if (x.tipo === 'golpe') return obrigado(lado) || !temGolpe(lado) || (golpesAtuais(lado)[x.i]?.pp ?? 0) > 0
   return x.tipo === 'trocar' && !obrigado(lado) && x.i !== lado.ativo && (lado.time[x.i]?.hp ?? 0) > 0
 }

@@ -1,4 +1,5 @@
-import { DEBATER, IDS_GOLPES, antecessor, especie, golpe, type Atributo, type Status } from './dados'
+import { DEBATER, IDS_GOLPES, antecessor, especie, golpe, type Atributo, type Status, type Tipo } from './dados'
+import type { Mec } from './mecanicas'
 import type { Sorte } from './sorte'
 
 export interface GolpeSabido { id: number; pp: number }
@@ -12,22 +13,32 @@ export interface Lutador {
   /** Turnos que ainda vai dormir */
   sono: number
   golpes: GolpeSabido[]
+  /** Mecânica escolhida no time e se já foi usada nesta partida */
+  mec?: Mec
+  usou?: boolean
+  /** Forma Mega ou Gigantamax em que está agora */
+  virou?: number
+  /** Tipo depois de terastalizar */
+  tera?: Tipo
+  /** Turnos de Dynamax que faltam */
+  dina?: number
 }
 export type Atributos = Record<Atributo, number>
 /** O que o jogador escolhe ao montar o time */
-export interface Membro { id: number; golpes: number[] }
+export interface Membro { id: number; golpes: number[]; mec?: Mec }
 
 const ORDEM: Atributo[] = ['hp', 'atq', 'def', 'eatq', 'edef', 'vel']
 
 /** Todos têm os mesmos bônus de nascença, então ninguém ganha por sorte na criação. */
-export function atributos(l: Pick<Lutador, 'especie' | 'nivel'>): Atributos {
-  const { base, guarda } = especie(l.especie)
+type Corpo = Pick<Lutador, 'especie' | 'nivel' | 'virou' | 'dina'>
+export function atributos(l: Corpo): Atributos {
+  const { base: comum, guarda } = especie(l.especie), base = l.virou ? [comum[0]!, ...especie(l.virou).base.slice(1)] : comum
   return Object.fromEntries(ORDEM.map((a, i) => {
     const v = Math.floor(((2 * base[i]! + 31) * l.nivel) / 100)
-    return [a, a === 'hp' ? (guarda ? 1 : v + l.nivel + 10) : v + 5]
+    return [a, a === 'hp' ? (guarda ? 1 : (v + l.nivel + 10) * (l.dina ? 2 : 1)) : v + 5]
   })) as Atributos
 }
-export const vidaMax = (l: Pick<Lutador, 'especie' | 'nivel'>) => atributos(l).hp
+export const vidaMax = (l: Corpo) => atributos(l).hp
 
 const MACHUCA = new Set(['nivel', 'fixo20', 'fixo40', 'metade', 'peso', 'massa', 'magnitude', 'desespero', 'aperta', 'bola', 'giro', 'revida', 'espelha', 'devolve', 'transformar'])
 export const machuca = (id: number) => { const g = golpe(id); return !!g.poder || MACHUCA.has(g.esp ?? '') }
@@ -73,12 +84,13 @@ export function golpesSugeridos(id: number): number[] {
 }
 export const membro = (id: number): Membro => ({ id, golpes: golpesSugeridos(id) })
 
-export function criar(m: Membro, nivel: number, uid: string): Lutador {
+export function criar(m: Membro, nivel: number, uid: string, mecanicas = true): Lutador {
   const l: Lutador = { uid, especie: m.id, nivel, hp: 0, status: null, sono: 0, golpes: m.golpes.map((g) => ({ id: g, pp: golpe(g).pp })) }
+  if (mecanicas && m.mec) l.mec = m.mec
   l.hp = vidaMax(l)
   return l
 }
-export const montar = (time: Membro[], nivel: number): Lutador[] => time.map((m, i) => criar(m, nivel, `${i}-${m.id}`))
+export const montar = (time: Membro[], nivel: number, mecanicas = true): Lutador[] => time.map((m, i) => criar(m, nivel, `${i}-${m.id}`, mecanicas))
 export const forcaTotal = (id: number) => especie(id).base.reduce((s, x) => s + x, 0)
 
 export function sortearTime(n: number, total: number, sorte: Sorte): Membro[] {
