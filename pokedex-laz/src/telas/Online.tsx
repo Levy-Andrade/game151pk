@@ -1,0 +1,96 @@
+import { useEffect, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { Check, Copy, MessageCircle, Swords } from 'lucide-react'
+import { cancelar, codigoValido, desafiar, lerCodigo, ligar, lojaPerfil, sair, useOnline, useSala } from '../api/online'
+import { adiantar } from '../api/pokeapi'
+import { tocar } from '../api/som'
+import { atual, lojaPlacar, lojaTimes } from '../dominio/times'
+import type { EstadoSala, Sala } from '../dominio/sala'
+import { Combate } from '../componentes/Combate'
+import { EscolherTime, Formato } from './BatalhaLivre'
+
+const endereco = (codigo: string) => `${location.origin}${location.pathname}#/online/${codigo}`
+
+export function Online() {
+  const perfil = lojaPerfil.useValor(), on = useOnline(), sala = useSala(on.sala)
+  const { codigo: veio } = useParams(), navegar = useNavigate()
+  const temNome = !!perfil.nome.trim()
+  const [trocando, setTrocando] = useState(false)
+  useEffect(() => { if (temNome) void ligar() }, [temNome])
+  useEffect(() => { if (sala && veio) navegar('/online', { replace: true }) }, [sala, veio, navegar])
+
+  if (!temNome || trocando) return <Nome inicial={perfil.nome} convidado={!!veio} pronto={(nome) => { lojaPerfil.mudar((p) => ({ ...p, nome })); setTrocando(false) }} />
+  if (on.sala && sala && sala.fase !== 'fim') return <NaSala s={on.sala} e={sala} />
+  return (
+    <main className="pagina online">
+      <header className="topo-pagina"><h1>Batalha online</h1><p>Olá, {perfil.nome}! Passe seu código para um amigo ou digite o dele. Os dois precisam estar com esta página aberta. <button className="ligacao" onClick={() => setTrocando(true)}>Mudar nome</button></p></header>
+      {sala?.fase === 'fim' && sala.aviso && <p className="faixa" role="status">{sala.aviso}</p>}
+      {on.erro && <p className="faixa" role="alert">{on.erro}</p>}
+      <div className="dois">
+        <MeuCodigo codigo={on.rede === 'pronta' ? on.codigo : null} erro={on.rede === 'erro'} />
+        <Chamar key={veio ?? ''} inicial={veio ?? ''} pronta={on.rede === 'pronta'} chamando={on.chamando} />
+      </div>
+    </main>
+  )
+}
+
+function Nome({ inicial, convidado, pronto }: { inicial: string; convidado: boolean; pronto: (n: string) => void }) {
+  const [n, setN] = useState(inicial)
+  return (
+    <main className="pagina online"><header className="topo-pagina"><h1>{convidado ? 'Você foi desafiado!' : 'Batalha online'}</h1><p>Como você quer aparecer para o outro jogador?</p></header>
+      <form className="nome" onSubmit={(e) => { e.preventDefault(); if (n.trim()) pronto(n.trim()) }}><label>Seu nome<input value={n} onChange={(e) => setN(e.target.value)} maxLength={12} autoComplete="nickname" placeholder="Ex.: Levy" /></label><button className="cheio" disabled={!n.trim()}>Continuar</button></form>
+    </main>
+  )
+}
+
+function MeuCodigo({ codigo, erro }: { codigo: string | null; erro: boolean }) {
+  const [copiado, setCopiado] = useState(false)
+  const copiar = async () => { try { await navigator.clipboard.writeText(endereco(codigo!)); setCopiado(true); setTimeout(() => setCopiado(false), 2000) } catch { prompt('Copie o link:', endereco(codigo!)) } }
+  return (
+    <section className="codigo"><h2>Seu código</h2>
+      <p className="letras" aria-live="polite" aria-label={codigo ? `Seu código é ${[...codigo].join(' ')}` : 'Preparando seu código'}>{[...(codigo ?? '·····')].map((c, i) => <span key={i}>{c}</span>)}</p>
+      {codigo ? <><div className="acoes"><button className="cheio" onClick={() => void copiar()}>{copiado ? <Check size={18} /> : <Copy size={18} />}{copiado ? 'Link copiado' : 'Copiar link do desafio'}</button>
+        <a className="vazado" target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(`Te desafio para uma batalha Pokémon! Entre aqui: ${endereco(codigo)}`)}`}><MessageCircle size={18} /> Mandar no WhatsApp</a></div><p className="nota espera">Esperando alguém desafiar você</p></>
+        : erro ? <button className="cheio" onClick={() => void ligar()}>Tentar de novo</button> : <p className="nota espera">Conectando</p>}
+    </section>
+  )
+}
+
+function Chamar({ inicial, pronta, chamando }: { inicial: string; pronta: boolean; chamando: string | null }) {
+  const [c, setC] = useState(lerCodigo(inicial))
+  return (
+    <section className="codigo"><h2>Código do amigo</h2>
+      <form onSubmit={(e) => { e.preventDefault(); desafiar(c) }}>
+        <input className="entrada" value={c} onChange={(e) => setC(lerCodigo(e.target.value))} placeholder="ABC23" aria-label="Código do amigo" autoComplete="off" autoCapitalize="characters" spellCheck={false} disabled={!!chamando} />
+        {chamando ? <div className="acoes"><p className="espera">Chamando {chamando}</p><button type="button" className="vazado" onClick={cancelar}>Cancelar</button></div> : <button className="cheio" disabled={!pronta || !codigoValido(c)}><Swords size={18} /> Desafiar</button>}
+      </form>
+      <p className="nota">São cinco letras e números. Você também pode colar o link inteiro.</p>
+    </section>
+  )
+}
+
+function NaSala({ s, e }: { s: Sala; e: EstadoSala }) {
+  const time = atual(lojaTimes.useValor()), placar = lojaPlacar.useValor()
+  const { luta } = e
+  useEffect(() => { if (luta) { adiantar(luta.inicial.lados[0].time.map((l) => l.especie), luta.inicial.lados[1].time.map((l) => l.especie)); tocar('comeca'); scrollTo(0, 0) } }, [luta?.n]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (e.fase === 'convite') return <main className="pagina"><div className="resultado"><h1>{e.outro} quer batalhar!</h1><p>Se aceitar, vocês escolhem os times e a luta começa.</p><div className="acoes"><button className="cheio" onClick={() => s.aceitar()}>Aceitar desafio</button><button className="vazado" onClick={() => { s.recusar(); sair() }}>Recusar</button></div></div></main>
+  if (e.fase === 'aguardando') return <main className="pagina"><div className="resultado"><h1>Desafio enviado</h1><p className="espera">Esperando a outra pessoa aceitar</p><button className="vazado" onClick={sair}>Cancelar</button></div></main>
+  if (e.fase === 'batalha' && luta) {
+    return <main className="pagina em-luta"><div className="portatil"><Combate key={luta.n} inicial={luta.inicial} lance={luta.lance} aoAgir={(a) => s.agir(a)} aoEntrar={(i) => s.entrar(i)} aoFim={() => s.verResultado()} aoDesistir={() => s.desistir()} /></div></main>
+  }
+  const n = e.regras.tamanho, membros = time.membros.slice(0, n), da = membros.length === n
+  return (
+    <main className="pagina preparo">
+      <header className="topo-pagina"><h1>{e.ultimo === 'vitoria' ? `Você venceu ${e.outro}!` : e.ultimo === 'derrota' ? `${e.outro} venceu` : `Você e ${e.outro}`}</h1><p>{e.aviso ? `${e.aviso} ` : ''}{e.ultimo ? `Querem revanche? Escolham os times de novo. Seu placar: ${placar.vitorias} a ${placar.derrotas}.` : 'Escolham os times. A batalha começa quando os dois estiverem prontos.'}</p></header>
+      {e.anfitriao ? <div className="ajustes"><Formato {...e.regras} muda={(r) => s.mudarRegras(r)} /></div> : <p className="faixa">{e.outro} escolheu {n} contra {n}, no nível {e.regras.nivel}.</p>}
+      <div className="confronto">
+        {e.meuTime ? <div className="meu-lado pronto"><h2>Você está pronto</h2><p>{time.nome} está escalado.</p><button className="vazado" onClick={() => s.pronto(null)}>Mudar o time</button></div>
+          : <EscolherTime n={n}><button className="cheio" disabled={!da} onClick={() => s.pronto(membros)}>Estou pronto</button></EscolherTime>}
+        <strong aria-hidden="true">vs</strong>
+        <div className={`meu-lado${e.outroPronto ? ' pronto' : ''}`}><h2>{e.outro}</h2><p className={e.outroPronto ? '' : 'espera'}>{e.outroPronto ? 'Time pronto! Só falta você.' : 'Escolhendo o time'}</p></div>
+      </div>
+      <button className="ligacao" onClick={sair}>Sair da sala</button>
+    </main>
+  )
+}
