@@ -7,9 +7,11 @@ const API = 'https://pokeapi.co/api/v2'
 const IMG = 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon'
 /** Os 14 mais novos ainda não têm animação */
 const PARADOS = new Set([990, 991, 992, 993, 994, 995, 1006, 1008, 1010, 1017, 1022, 1023, 1024, 1025])
+/** Gigantamax sem animação de costas */
+const SEM_COSTAS = new Set([10195, 10197, 10209, 10210, 10211, 10226])
 
 export const sprite = (id: number, costas = false) => `${IMG}/${costas ? 'back/' : ''}${id}.png`
-export const animacao = (id: number, costas = false) => (PARADOS.has(id) ? null : `${IMG}/other/showdown/${costas ? 'back/' : ''}${id}.gif`)
+export const animacao = (id: number, costas = false) => (PARADOS.has(id) || id >= 10287 || (costas && SEM_COSTAS.has(id)) ? null : `${IMG}/other/showdown/${costas ? 'back/' : ''}${id}.gif`)
 export const arte = (id: number) => `${IMG}/other/official-artwork/${id}.png`
 export const grito = (id: number) => `https://raw.githubusercontent.com/PokeAPI/cries/main/cries/pokemon/latest/${id}.ogg`
 
