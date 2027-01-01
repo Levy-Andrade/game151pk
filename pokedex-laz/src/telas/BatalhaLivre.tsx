@@ -4,8 +4,9 @@ import { iniciar, jogar, melhorTroca, substituir, type Acao, type Batalha } from
 import { especie } from '../dominio/dados'
 import { pensar } from '../dominio/ia'
 import { membro, montar } from '../dominio/lutador'
-import type { Lance } from '../dominio/sala'
-import { CAMPEOES, TAMANHOS, atual, lojaEscolha, lojaPlacar, lojaTimes, rivalSurpresa, type Escolha, type Time } from '../dominio/times'
+import { distribuir, formaDoMec, nomeMec } from '../dominio/mecanicas'
+import type { Lance, Regras } from '../dominio/sala'
+import { CAMPEOES, TAMANHOS, atual, lojaEscolha, lojaPlacar, lojaTimes, mudarAtual, rivalSurpresa, type Escolha, type Time } from '../dominio/times'
 import { adiantar } from '../api/pokeapi'
 import { tocar } from '../api/som'
 import { Combate } from '../componentes/Combate'
@@ -13,23 +14,25 @@ import { Sprite } from '../componentes/basicos'
 
 /** Fila do time, com quem entra destacado. */
 export function Escalacao({ time, n }: { time: Time; n: number }) {
-  return <ul className="escalacao">{time.membros.map((m, i) => <li key={m.id} className={i < n ? '' : 'fora'}><Sprite id={m.id} /><span>{especie(m.id).nome}</span></li>)}</ul>
+  return <ul className="escalacao">{time.membros.map((m, i) => <li key={m.id} className={i < n ? '' : 'fora'}><Sprite id={m.id} /><span>{especie(m.id).nome}</span>{m.mec && <small>{nomeMec(m.mec).replace(especie(m.id).nome, '').trim()}</small>}</li>)}</ul>
 }
-export function EscolherTime({ n, children }: { n: number; children?: React.ReactNode }) {
+export function EscolherTime({ n, mecanicas, children }: { n: number; mecanicas: boolean; children?: React.ReactNode }) {
   const times = lojaTimes.useValor(), time = atual(times)
   return (
     <div className="meu-lado">
       <label>Seu time <select value={time.id} onChange={(e) => lojaTimes.mudar((t) => ({ ...t, atual: e.target.value }))}>{times.lista.map((x) => <option key={x.id} value={x.id}>{x.nome} ({x.membros.length})</option>)}</select></label>
       {time.membros.length ? <Escalacao time={time} n={n} /> : <p>Este time está vazio.</p>}
       {time.membros.length < n ? <p className="aviso">Faltam {n - time.membros.length} para {n} contra {n}. <Link to="/times">Completar time</Link></p> : <p className="nota">{n < time.membros.length ? `Entram os ${n === 1 ? 'primeiro da fila' : `${n} primeiros`}. ` : ''}<Link to="/times">Mudar ordem e golpes</Link></p>}
+      {mecanicas && time.membros.length > 0 && !time.membros.slice(0, n).some((m) => m.mec) && <p className="aviso">Ninguém que entra tem poder especial. <button className="ligacao" onClick={() => lojaTimes.mudar((t) => mudarAtual(t, (x) => ({ ...x, membros: [...distribuir(x.membros.slice(0, n)), ...x.membros.slice(n)].map((m, i, todos) => (i >= n && m.mec && todos.slice(0, n).some((k) => k.mec?.t === m.mec!.t) ? { id: m.id, golpes: m.golpes } : m)) })))}>Escolher por mim</button></p>}
       {children}
     </div>
   )
 }
-export function Formato({ tamanho, nivel, muda }: { tamanho: 1 | 3 | 6; nivel: 50 | 100; muda: (x: { tamanho: 1 | 3 | 6; nivel: 50 | 100 }) => void }) {
+export function Formato({ tamanho, nivel, mecanicas, muda }: Regras & { muda: (x: Regras) => void }) {
   return <>
-    <fieldset><legend>Formato</legend>{TAMANHOS.map((n) => <button type="button" key={n} aria-pressed={tamanho === n} onClick={() => muda({ tamanho: n, nivel })}>{n} contra {n}</button>)}</fieldset>
-    <fieldset><legend>Nível</legend>{([50, 100] as const).map((n) => <button type="button" key={n} aria-pressed={nivel === n} onClick={() => muda({ tamanho, nivel: n })}>{n}</button>)}</fieldset>
+    <fieldset><legend>Formato</legend>{TAMANHOS.map((n) => <button type="button" key={n} aria-pressed={tamanho === n} onClick={() => muda({ tamanho: n, nivel, mecanicas })}>{n} contra {n}</button>)}</fieldset>
+    <fieldset><legend>Nível</legend>{([50, 100] as const).map((n) => <button type="button" key={n} aria-pressed={nivel === n} onClick={() => muda({ tamanho, nivel: n, mecanicas })}>{n}</button>)}</fieldset>
+    <fieldset><legend>Poderes especiais</legend>{[true, false].map((x) => <button type="button" key={String(x)} aria-pressed={mecanicas === x} onClick={() => muda({ tamanho, nivel, mecanicas: x })}>{x ? 'Com' : 'Sem'}</button>)}</fieldset>
   </>
 }
 
@@ -44,11 +47,12 @@ export function BatalhaLivre() {
 
   function lutar() {
     const meus = time.membros.slice(0, c.tamanho)
-    const deles = campeao ? campeao.time.slice(0, c.tamanho).map(membro) : outroTime ? outroTime.membros.slice(0, c.tamanho) : rivalSurpresa(meus, Math.random)
-    adiantar(meus.map((m) => m.id), deles.map((m) => m.id))
+    const deles = campeao ? distribuir(campeao.time.slice(0, c.tamanho).map(membro), Math.random) : outroTime ? outroTime.membros.slice(0, c.tamanho) : distribuir(rivalSurpresa(meus, Math.random), Math.random)
+    const imagens = (x: typeof meus) => x.flatMap((m) => [m.id, (c.mecanicas && formaDoMec(m.id, m.mec)) || m.id])
+    adiantar(imagens(meus), imagens(deles))
     tocar('comeca')
     setFim(null)
-    setLuta((l) => ({ n: (l?.n ?? 0) + 1, lance: null, inicial: iniciar({ nome: 'Você', time: montar(meus, c.nivel) }, { nome: campeao?.nome ?? outroTime?.nome ?? 'Rival', time: montar(deles, c.nivel) }) }))
+    setLuta((l) => ({ n: (l?.n ?? 0) + 1, lance: null, inicial: iniciar({ nome: 'Você', time: montar(meus, c.nivel, c.mecanicas) }, { nome: campeao?.nome ?? outroTime?.nome ?? 'Rival', time: montar(deles, c.nivel, c.mecanicas) }) }))
     scrollTo(0, 0)
   }
   const contar = (f: (b: Batalha) => ReturnType<typeof jogar>) => setLuta((l) => (l ? { ...l, lance: { k: (l.lance?.k ?? 0) + 1, ...f(l.lance?.batalha ?? l.inicial) } } : l))
@@ -82,9 +86,9 @@ export function BatalhaLivre() {
   return (
     <main className="pagina">
       <header className="topo-pagina"><h1>Contra o computador</h1><p>Teste seu time antes de desafiar alguém.</p></header>
-      <div className="ajustes"><Formato tamanho={c.tamanho} nivel={c.nivel} muda={muda} /></div>
+      <div className="ajustes"><Formato tamanho={c.tamanho} nivel={c.nivel} mecanicas={c.mecanicas} muda={muda} /></div>
       <div className="confronto">
-        <EscolherTime n={c.tamanho} />
+        <EscolherTime n={c.tamanho} mecanicas={c.mecanicas} />
         <strong aria-hidden="true">vs</strong>
         <div className="meu-lado">
           <label>Rival <select value={c.rival} onChange={(e) => muda({ rival: e.target.value })}><option value="surpresa">Surpresa</option><optgroup label="Campeões">{CAMPEOES.map((x) => <option key={x.id} value={x.id}>{x.nome}, de {x.regiao}</option>)}</optgroup><optgroup label="Seus times">{times.lista.map((x) => <option key={x.id} value={`time:${x.id}`} disabled={x.membros.length < c.tamanho}>{x.nome}</option>)}</optgroup></select></label>
