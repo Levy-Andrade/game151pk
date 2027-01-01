@@ -1,6 +1,7 @@
 import { ESPECIES, TOTAL } from './dados'
 import { criarLoja } from './loja'
 import { forcaTotal, membro, podeAprender, type Membro } from './lutador'
+import { distribuir, mecValida, semRepetir } from './mecanicas'
 import type { Sorte } from './sorte'
 
 export interface Time { id: string; nome: string; membros: Membro[] }
@@ -9,13 +10,13 @@ export const MAX_TIMES = 12
 
 export function membroValido(v: unknown): v is Membro {
   const m = v as Membro
-  return !!m && Number.isInteger(m.id) && m.id >= 1 && m.id <= TOTAL && Array.isArray(m.golpes) && m.golpes.length >= 1 && m.golpes.length <= 4 && new Set(m.golpes).size === m.golpes.length && m.golpes.every((g) => podeAprender(m.id).includes(g))
+  return !!m && Number.isInteger(m.id) && m.id >= 1 && m.id <= TOTAL && Array.isArray(m.golpes) && m.golpes.length >= 1 && m.golpes.length <= 4 && new Set(m.golpes).size === m.golpes.length && m.golpes.every((g) => podeAprender(m.id).includes(g)) && (m.mec === undefined || mecValida(m.id, m.mec, m.golpes))
 }
 /** Vale para o que está salvo e para o time que chega do outro jogador. */
-export const membrosValidos = (v: unknown, min = 0): v is Membro[] => Array.isArray(v) && v.length >= min && v.length <= 6 && v.every(membroValido) && new Set(v.map((m) => (m as Membro).id)).size === v.length
+export const membrosValidos = (v: unknown, min = 0): v is Membro[] => Array.isArray(v) && v.length >= min && v.length <= 6 && v.every(membroValido) && new Set(v.map((m) => (m as Membro).id)).size === v.length && semRepetir(v as Membro[])
 
 const PRONTOS: [string, number[]][] = [['Clássicos', [6, 25, 143, 94, 130, 149]], ['Paldea', [908, 911, 914, 959, 1007, 1008]]]
-export const lojaTimes = criarLoja<Times>('pokedex-laz:times', () => ({ atual: 't0', lista: PRONTOS.map(([nome, ids], i) => ({ id: `t${i}`, nome, membros: ids.map(membro) })) }),
+export const lojaTimes = criarLoja<Times>('pokedex-laz:times', () => ({ atual: 't0', lista: PRONTOS.map(([nome, ids], i) => ({ id: `t${i}`, nome, membros: distribuir(ids.map(membro)) })) }),
   (v): v is Times => { const t = v as Times; return !!t && Array.isArray(t.lista) && t.lista.length > 0 && t.lista.every((x) => typeof x.id === 'string' && typeof x.nome === 'string' && membrosValidos(x.membros)) && t.lista.some((x) => x.id === t.atual) })
 
 export const atual = (t: Times) => t.lista.find((x) => x.id === t.atual)!
@@ -66,8 +67,8 @@ export const CAMPEOES: { id: string; nome: string; regiao: string; time: number[
   { id: 'leon', nome: 'Leon', regiao: 'Galar', time: [6, 887, 681, 612, 537, 815] },
   { id: 'geeta', nome: 'Geeta', regiao: 'Paldea', time: [970, 983, 956, 713, 976, 673] },
 ]
-export interface Escolha { tamanho: 1 | 3 | 6; nivel: 50 | 100; rival: string }
+export interface Escolha { tamanho: 1 | 3 | 6; nivel: 50 | 100; rival: string; mecanicas: boolean }
 export const TAMANHOS = [1, 3, 6] as const
-export const lojaEscolha = criarLoja<Escolha>('pokedex-laz:escolha', () => ({ tamanho: 3, nivel: 50, rival: 'surpresa' }), (v): v is Escolha => { const e = v as Escolha; return !!e && [1, 3, 6].includes(e.tamanho) && [50, 100].includes(e.nivel) && typeof e.rival === 'string' })
+export const lojaEscolha = criarLoja<Escolha>('pokedex-laz:escolha', () => ({ tamanho: 3, nivel: 50, rival: 'surpresa', mecanicas: true }), (v): v is Escolha => { const e = v as Escolha; return !!e && [1, 3, 6].includes(e.tamanho) && [50, 100].includes(e.nivel) && typeof e.rival === 'string' && typeof e.mecanicas === 'boolean' })
 export interface Placar { vitorias: number; derrotas: number }
 export const lojaPlacar = criarLoja<Placar>('pokedex-laz:placar', () => ({ vitorias: 0, derrotas: 0 }), (v): v is Placar => Number.isFinite((v as Placar)?.vitorias) && Number.isFinite((v as Placar)?.derrotas))

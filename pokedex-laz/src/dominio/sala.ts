@@ -10,13 +10,13 @@ import type { Sorte } from './sorte'
  * Esta parte não conhece a rede: conversa por um `Canal`, que nos testes é de mentira.
  */
 export interface Canal { enviar: (m: Mensagem) => void; fechar: () => void }
-export interface Regras { tamanho: 1 | 3 | 6; nivel: 50 | 100 }
+export interface Regras { tamanho: 1 | 3 | 6; nivel: 50 | 100; mecanicas: boolean }
 export type Mensagem =
   | { t: 'oi'; nome: string; versao: number } | { t: 'aceito'; nome: string } | { t: 'recusado' } | { t: 'ocupado' }
   | { t: 'regras'; regras: Regras } | { t: 'time'; membros: Membro[] | null }
   | { t: 'acao'; turno: number; acao: Acao } | { t: 'entra'; i: number }
   | { t: 'lance'; luta: number; batalha: Batalha; eventos: Evento[] } | { t: 'desisto' } | { t: 'vivo' }
-export const VERSAO = 1
+export const VERSAO = 2
 
 export interface Lance { k: number; batalha: Batalha; eventos: Evento[] }
 export interface EstadoSala {
@@ -33,7 +33,7 @@ export interface EstadoSala {
   aviso: string | null
 }
 const limpar = (n: unknown) => (typeof n === 'string' ? n.replace(/\s+/g, ' ').trim().slice(0, 12) : '') || 'Treinador'
-const regrasOk = (r: Regras) => !!r && [1, 3, 6].includes(r.tamanho) && [50, 100].includes(r.nivel)
+const regrasOk = (r: Regras) => !!r && [1, 3, 6].includes(r.tamanho) && [50, 100].includes(r.nivel) && typeof r.mecanicas === 'boolean'
 
 export class Sala {
   estado: EstadoSala
@@ -51,7 +51,7 @@ export class Sala {
 
   constructor(canal: Canal, nome: string, anfitriao: boolean, sorte: Sorte = Math.random) {
     this.canal = canal; this.nome = limpar(nome); this.sorte = sorte
-    this.estado = { fase: 'aguardando', anfitriao, outro: '', regras: { tamanho: 3, nivel: 50 }, meuTime: null, outroPronto: false, luta: null, ultimo: null, aviso: null }
+    this.estado = { fase: 'aguardando', anfitriao, outro: '', regras: { tamanho: 3, nivel: 50, mecanicas: true }, meuTime: null, outroPronto: false, luta: null, ultimo: null, aviso: null }
     if (anfitriao) canal.enviar({ t: 'oi', nome: this.nome, versao: VERSAO })
   }
   assinar = (f: () => void) => { this.ouvintes.add(f); return () => { this.ouvintes.delete(f) } }
@@ -126,7 +126,7 @@ export class Sala {
   private comecar() {
     const { anfitriao, meuTime, regras, luta, outro, fase } = this.estado
     if (!anfitriao || fase !== 'preparo' || !meuTime || !this.timeDele) return
-    this.b = iniciar({ nome: this.nome, time: montar(meuTime, regras.nivel) }, { nome: outro, time: montar(this.timeDele, regras.nivel) })
+    this.b = iniciar({ nome: this.nome, time: montar(meuTime, regras.nivel, regras.mecanicas) }, { nome: outro, time: montar(this.timeDele, regras.nivel, regras.mecanicas) })
     this.acoes = [null, null]; this.entradas = [null, null]
     const n = (luta?.n ?? this.n) + 1
     this.n = n

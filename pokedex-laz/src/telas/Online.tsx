@@ -5,6 +5,8 @@ import { cancelar, codigoValido, desafiar, lerCodigo, ligar, lojaPerfil, sair, u
 import { adiantar } from '../api/pokeapi'
 import { tocar } from '../api/som'
 import { atual, lojaPlacar, lojaTimes } from '../dominio/times'
+import { formaDoMec } from '../dominio/mecanicas'
+import type { Lutador } from '../dominio/lutador'
 import type { EstadoSala, Sala } from '../dominio/sala'
 import { Combate } from '../componentes/Combate'
 import { EscolherTime, Formato } from './BatalhaLivre'
@@ -72,7 +74,7 @@ function Chamar({ inicial, pronta, chamando }: { inicial: string; pronta: boolea
 function NaSala({ s, e }: { s: Sala; e: EstadoSala }) {
   const time = atual(lojaTimes.useValor()), placar = lojaPlacar.useValor()
   const { luta } = e
-  useEffect(() => { if (luta) { adiantar(luta.inicial.lados[0].time.map((l) => l.especie), luta.inicial.lados[1].time.map((l) => l.especie)); tocar('comeca'); scrollTo(0, 0) } }, [luta?.n]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (luta) { const imagens = (t: Lutador[]) => t.flatMap((l) => [l.especie, formaDoMec(l.especie, l.mec) ?? l.especie]); adiantar(imagens(luta.inicial.lados[0].time), imagens(luta.inicial.lados[1].time)); tocar('comeca'); scrollTo(0, 0) } }, [luta?.n]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (e.fase === 'convite') return <main className="pagina"><div className="resultado"><h1>{e.outro} quer batalhar!</h1><p>Se aceitar, vocês escolhem os times e a luta começa.</p><div className="acoes"><button className="cheio" onClick={() => s.aceitar()}>Aceitar desafio</button><button className="vazado" onClick={() => { s.recusar(); sair() }}>Recusar</button></div></div></main>
   if (e.fase === 'aguardando') return <main className="pagina"><div className="resultado"><h1>Desafio enviado</h1><p className="espera">Esperando a outra pessoa aceitar</p><button className="vazado" onClick={sair}>Cancelar</button></div></main>
@@ -83,10 +85,10 @@ function NaSala({ s, e }: { s: Sala; e: EstadoSala }) {
   return (
     <main className="pagina preparo">
       <header className="topo-pagina"><h1>{e.ultimo === 'vitoria' ? `Você venceu ${e.outro}!` : e.ultimo === 'derrota' ? `${e.outro} venceu` : `Você e ${e.outro}`}</h1><p>{e.aviso ? `${e.aviso} ` : ''}{e.ultimo ? `Querem revanche? Escolham os times de novo. Seu placar: ${placar.vitorias} a ${placar.derrotas}.` : 'Escolham os times. A batalha começa quando os dois estiverem prontos.'}</p></header>
-      {e.anfitriao ? <div className="ajustes"><Formato {...e.regras} muda={(r) => s.mudarRegras(r)} /></div> : <p className="faixa">{e.outro} escolheu {n} contra {n}, no nível {e.regras.nivel}.</p>}
+      {e.anfitriao ? <div className="ajustes"><Formato {...e.regras} muda={(r) => s.mudarRegras(r)} /></div> : <p className="faixa">{e.outro} escolheu {n} contra {n}, no nível {e.regras.nivel}, {e.regras.mecanicas ? 'com' : 'sem'} poderes especiais.</p>}
       <div className="confronto">
         {e.meuTime ? <div className="meu-lado pronto"><h2>Você está pronto</h2><p>{time.nome} está escalado.</p><button className="vazado" onClick={() => s.pronto(null)}>Mudar o time</button></div>
-          : <EscolherTime n={n}><button className="cheio" disabled={!da} onClick={() => s.pronto(membros)}>Estou pronto</button></EscolherTime>}
+          : <EscolherTime n={n} mecanicas={e.regras.mecanicas}><button className="cheio" disabled={!da} onClick={() => s.pronto(membros)}>Estou pronto</button></EscolherTime>}
         <strong aria-hidden="true">vs</strong>
         <div className={`meu-lado${e.outroPronto ? ' pronto' : ''}`}><h2>{e.outro}</h2><p className={e.outroPronto ? '' : 'espera'}>{e.outroPronto ? 'Time pronto! Só falta você.' : 'Escolhendo o time'}</p></div>
       </div>

@@ -4,6 +4,7 @@ import { iniciar, jogar, melhorTroca, substituir, type Batalha } from '../domini
 import { REGIOES, TOTAL } from '../dominio/dados'
 import { pensar } from '../dominio/ia'
 import { membro, montar, sortearTime } from '../dominio/lutador'
+import { distribuir } from '../dominio/mecanicas'
 import { rivalSurpresa } from '../dominio/times'
 import type { Lance } from '../dominio/sala'
 import { Combate } from '../componentes/Combate'
@@ -11,7 +12,7 @@ import { Sprite } from '../componentes/basicos'
 
 const demonstracao = (primeira: boolean) => {
   const meu = primeira ? [membro(6)] : sortearTime(1, TOTAL, Math.random)
-  return iniciar({ nome: 'Você', time: montar(meu, 50) }, { nome: 'Rival', time: montar(primeira ? [membro(25)] : rivalSurpresa(meu, Math.random), 50) })
+  return iniciar({ nome: 'Você', time: montar(primeira ? [{ ...meu[0]!, mec: { t: 'mega', forma: 10035 } }] : distribuir(meu), 50) }, { nome: 'Rival', time: montar(primeira ? [{ ...membro(25), mec: { t: 'dina', giga: true } }] : distribuir(rivalSurpresa(meu, Math.random)), 50) })
 }
 const INICIAIS: Record<number, number[]> = { 1: [1, 4, 7], 2: [152, 155, 158], 3: [252, 255, 258], 4: [387, 390, 393], 5: [495, 498, 501], 6: [650, 653, 656], 7: [722, 725, 728], 8: [810, 813, 816], 9: [906, 909, 912] }
 

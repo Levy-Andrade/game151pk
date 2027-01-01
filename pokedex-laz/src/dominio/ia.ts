@@ -1,5 +1,4 @@
-import { especie, golpe } from './dados'
-import { aparencia, ativo, dano, efeito, golpesAtuais, melhorTroca, poderDe, type Acao, type Batalha, type L } from './batalha'
+import { ativo, dano, efeito, golpeDe, golpesAtuais, melhorTroca, podeAtivar, poderDe, temMec, tiposDe, type Acao, type Batalha, type L } from './batalha'
 import { vidaMax } from './lutador'
 import { escolha, type Sorte } from './sorte'
 
@@ -9,13 +8,13 @@ import { escolha, type Sorte } from './sorte'
  */
 export function pensar(b: Batalha, l: L, sorte: Sorte, esperteza = 1): Acao {
   const eu = b.lados[l], ele = b.lados[l === 0 ? 1 : 0], a = ativo(eu), alvo = ativo(ele)
-  const opcoes = golpesAtuais(eu).map((g, i) => ({ g: golpe(g.id), pp: g.pp, i })).filter((x) => x.pp > 0)
+  const opcoes = golpesAtuais(eu).map((g, i) => ({ g: golpeDe(eu, g.id), pp: g.pp, i })).filter((x) => x.pp > 0)
   if (!opcoes.length) return { tipo: 'golpe', i: 0 }
   if (sorte() > esperteza) return { tipo: 'golpe', i: escolha(opcoes, sorte).i }
   const notas = opcoes.map(({ g, i }) => {
     const precisao = (g.precisao ?? 100) / 100
-    const ef = efeito(g, g.tipo, aparencia(ele))
-    const fixo = { nivel: a.nivel, fixo20: 20, fixo40: 40, metade: alvo.hp / 2, revida: vidaMax(a) * 0.35, espelha: vidaMax(a) * 0.35, devolve: vidaMax(a) * 0.3 }[g.esp ?? '']
+    const ef = efeito(g, ele)
+    const fixo = g.especial ? undefined : { nivel: a.nivel, fixo20: 20, fixo40: 40, metade: alvo.hp / 2, revida: vidaMax(a) * 0.35, espelha: vidaMax(a) * 0.35, devolve: vidaMax(a) * 0.3 }[g.esp ?? '']
     const poder = g.esp === 'magnitude' ? 70 : poderDe(g, eu, ele, sorte).poder
     let nota = 0
     if (fixo !== undefined) nota = ef ? Math.min(1, fixo / alvo.hp) * 100 : 0
@@ -35,7 +34,7 @@ export function pensar(b: Batalha, l: L, sorte: Sorte, esperteza = 1): Acao {
       if (g.dreno && g.dreno > 0) nota *= 1.15
     } else if (g.cura || g.esp === 'descansar') nota = a.hp < vidaMax(a) * 0.4 ? 75 : 0
     else if (g.status) {
-      const tem = g.status === 'confuso' ? ele.vol.confuso : g.status === 'semente' ? ele.vol.semente || especie(aparencia(ele)).tipos.includes('grass') : g.status === 'preso' ? ele.vol.preso : alvo.status
+      const tem = g.status === 'confuso' ? ele.vol.confuso : g.status === 'semente' ? ele.vol.semente || tiposDe(ele).includes('grass') : g.status === 'preso' ? ele.vol.preso : alvo.status
       nota = tem || !ef ? 0 : (g.status === 'son' ? 60 : g.status === 'par' ? 42 : 32) * precisao
     } else if (g.altera) {
       const [atributo, n] = g.altera[0]!
@@ -49,5 +48,17 @@ export function pensar(b: Batalha, l: L, sorte: Sorte, esperteza = 1): Acao {
   })
   /* Nada funciona contra este adversário: melhor trocar */
   if (Math.max(...notas.map((x) => x.nota)) < 6 && !eu.vol.carrega && !eu.vol.furia && !eu.vol.recarrega) { const i = melhorTroca(b, l); if (i >= 0) return { tipo: 'trocar', i } }
-  return { tipo: 'golpe', i: notas.reduce((x, y) => (y.nota > x.nota ? y : x)).i }
+  const melhor = notas.reduce((x, y) => (y.nota > x.nota ? y : x))
+  return { tipo: 'golpe', i: melhor.i, ...(temMec(eu) && podeAtivar(eu, melhor.i) && valeMec() && { mec: true as const }) }
+
+  /** Mega sempre compensa; o resto espera uma hora boa. */
+  function valeMec() {
+    const cheio = a.hp / vidaMax(a), ultimo = eu.time.filter((x) => x.hp > 0).length === 1
+    switch (a.mec!.t) {
+      case 'mega': return true
+      case 'dina': return cheio > 0.5 && (ultimo || sorte() < 0.4)
+      case 'tera': return cheio > 0.4 && (ultimo || sorte() < 0.35)
+      case 'z': return melhor.nota > 20 && melhor.nota < 90 && sorte() < 0.7
+    }
+  }
 }

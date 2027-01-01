@@ -150,6 +150,17 @@ const especies = t.pokemon.filter((p) => conta(p.id)).map((p) => {
 usados.add(33) // Tackle: reserva de quem não aprende nenhum ataque
 const golpes = Object.fromEntries([...usados].sort((a, b) => a - b).map((id) => [id, golpe(String(id))]))
 
+/* Megas e Gigantamax: só as que partem da forma comum */
+const FORA = /floette|zygarde|female|original|droopy|stretchy|low-key|rapid-strike/
+const formas = t.pokemon.filter((p) => Number(p.id) > 10000 && /-(mega|primal|gmax)/.test(p.identifier) && !FORA.test(p.identifier) && statsDe.has(p.id) && tiposDe.has(p.id)).map((p) => {
+  const n = nomeEspecie.get(p.species_id), letra = /-mega-([xyz])$/.exec(p.identifier)?.[1]?.toUpperCase()
+  const giga = p.identifier.endsWith('-gmax')
+  return {
+    id: Number(p.id), de: Number(p.species_id), mec: giga ? 'giga' : 'mega', nome: giga ? `${n} Gigantamax` : p.identifier.endsWith('-primal') ? `${n} Primitivo` : `Mega ${n}${letra ? ` ${letra}` : ''}`,
+    tipos: tiposDe.get(p.id).sort((a, b) => a.slot - b.slot).map((x) => tipo[x.type_id]), base: statsDe.get(p.id).sort((a, b) => a.stat_id - b.stat_id).map((x) => Number(x.base_stat)), peso: Number(p.weight) / 10, flutua: flutua.has(p.id) || undefined,
+  }
+})
+await writeFile('src/dados/formas.json', `[\n${formas.map((e) => JSON.stringify(e)).join(',\n')}\n]\n`)
 const linha = (o) => Object.entries(o).map(([k, v]) => `"${k}":${JSON.stringify(v)}`).join(',\n')
 await writeFile('src/dados/especies.json', `[\n${especies.map((e) => JSON.stringify(e)).join(',\n')}\n]\n`)
 await writeFile('src/dados/golpes.json', `{\n${linha(golpes)}\n}\n`)

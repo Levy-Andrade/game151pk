@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { TOTAL } from './dados'
 import { melhorTroca, type Batalha } from './batalha'
 import { pensar } from './ia'
+import { distribuir } from './mecanicas'
 import { membro, sortearTime } from './lutador'
 import { Sala, type Mensagem } from './sala'
 import { semear } from './sorte'
@@ -33,10 +34,10 @@ function lutar(p: ReturnType<typeof par>, sorte: () => number) {
   throw new Error('não acabou')
 }
 function preparar(p: ReturnType<typeof par>, n: 1 | 3 | 6, s: () => number) {
-  p.a.mudarRegras({ tamanho: n, nivel: 50 }); p.entregar()
-  p.b.pronto(sortearTime(n, TOTAL, s)); p.entregar()
+  p.a.mudarRegras({ tamanho: n, nivel: 50, mecanicas: true }); p.entregar()
+  p.b.pronto(distribuir(sortearTime(n, TOTAL, s))); p.entregar()
   expect(p.a.estado.outroPronto).toBe(true); expect(p.a.estado.fase).toBe('preparo')
-  p.a.pronto(sortearTime(n, TOTAL, s)); p.entregar()
+  p.a.pronto(distribuir(sortearTime(n, TOTAL, s))); p.entregar()
   expect([p.a.estado.fase, p.b.estado.fase]).toEqual(['batalha', 'batalha'])
 }
 
@@ -58,7 +59,7 @@ it('desafio, times, batalha até o fim e revanche: os dois veem sempre a mesma c
   }
 }, 60000)
 it('ignora time inválido, ação repetida, de outro turno ou impossível', () => {
-  const p = par(); p.b.aceitar(); p.entregar(); p.a.mudarRegras({ tamanho: 1, nivel: 50 }); p.entregar()
+  const p = par(); p.b.aceitar(); p.entregar(); p.a.mudarRegras({ tamanho: 1, nivel: 50, mecanicas: true }); p.entregar()
   p.a.receber({ t: 'time', membros: [{ id: 25, golpes: [56] }] }); expect(p.a.estado.outroPronto).toBe(false)
   p.a.receber({ t: 'time', membros: [membro(1), membro(4)] }); expect(p.a.estado.outroPronto).toBe(false)
   p.b.pronto([membro(143)]); p.a.pronto([membro(143)]); p.entregar()
@@ -69,7 +70,7 @@ it('ignora time inválido, ação repetida, de outro turno ou impossível', () =
 })
 it('mudar as regras tira os dois do pronto', () => {
   const p = par(); p.b.aceitar(); p.entregar()
-  p.b.pronto([1, 4, 7].map(membro)); p.entregar(); p.a.mudarRegras({ tamanho: 1, nivel: 100 }); p.entregar()
+  p.b.pronto([1, 4, 7].map(membro)); p.entregar(); p.a.mudarRegras({ tamanho: 1, nivel: 100, mecanicas: true }); p.entregar()
   expect(p.b.estado).toMatchObject({ meuTime: null, regras: { tamanho: 1, nivel: 100 } }); expect(p.a.estado.outroPronto).toBe(false)
   p.a.pronto([membro(1)]); p.entregar(); expect(p.a.estado.fase).toBe('preparo')
 })
