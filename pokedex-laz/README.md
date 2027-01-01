@@ -7,6 +7,7 @@ Projeto de fã com todos os 1.025 Pokémon, de Kanto a Paldea: Pokédex, montage
 - **Como evolui:** nível, item, troca e condições, com os jogos em que cada jeito vale.
 - **Times:** até 12 times de seis, com ordem e quatro golpes à sua escolha entre os que o Pokémon aprende.
 - **Online:** cada pessoa tem um código. Passe o seu, ou mande o link, e batalhem em 1, 3 ou 6 contra o mesmo número.
+- **Poderes especiais:** Mega Evolução, Dynamax ou Gigantamax, Terastal e Golpe Z. Cada Pokémon leva um, usa uma vez por batalha, e o time só pode ter um de cada.
 - **Treino:** contra o computador, um rival surpresa ou times inspirados nos campeões de cada região.
 
 ## Como rodar
@@ -50,6 +51,7 @@ scripts/gerar-locais.mjs  monta os locais e as evoluções de cada jogo
 src/dominio/              regras, sem nada de tela
   batalha.ts              turnos, dano, status e a visão espelhada do outro jogador
   sala.ts                 desafio, preparo, turnos e revanche entre dois jogadores
+  mecanicas.ts            Mega, Dynamax, Terastal e Golpe Z: regras e golpes
   times.ts                times salvos e validação
   ia.ts                   como o computador escolhe
 src/api/                  PokéAPI (com cache no navegador), conexão online e sons
@@ -61,7 +63,9 @@ src/telas/                as páginas
 
 Seguem os jogos atuais: atributos, os 18 tipos, golpe físico ou especial, a fórmula de dano, status e a lista de golpes do jogo mais novo em que cada Pokémon aparece.
 
-Ficou de fora: habilidades (só entram a de flutuar e a do Shedinja), itens, clima, terrenos, armadilhas, Mega Evolução, Z-Moves, Dynamax, Terastal e formas regionais. Golpes que dependem disso não aparecem na lista. Alguns golpes novos têm o efeito simplificado.
+Ficou de fora: habilidades (só entram a de flutuar e a do Shedinja), itens, clima, terrenos, armadilhas e formas regionais. Golpes que dependem disso não aparecem na lista. Alguns golpes novos têm o efeito simplificado.
+
+Nos poderes especiais, a Mega muda tipo e atributos, mas não a habilidade; os golpes Max não criam clima nem terreno; só golpes de ataque viram Golpe Z, sem os exclusivos de cada Pokémon; e Megas que dependem de forma alternativa, como a de Floette, ficaram de fora.
 
 ## De onde vêm os locais
 
