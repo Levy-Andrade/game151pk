@@ -1,33 +1,42 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Check, Copy, MessageCircle, Swords } from 'lucide-react'
-import { cancelar, codigoValido, desafiar, lerCodigo, ligar, lojaPerfil, sair, useOnline, useSala } from '../api/online'
+import { lojaConta } from '../api/conta'
+import { cancelar, codigoValido, desafiar, lerCodigo, ligar, lojaPerfil, pararProcura, procurar, sair, useOnline, useSala } from '../api/online'
 import { adiantar } from '../api/pokeapi'
-import { tocar } from '../api/som'
 import { atual, lojaPlacar, lojaTimes } from '../dominio/times'
 import { formaDoMec } from '../dominio/mecanicas'
 import type { Lutador } from '../dominio/lutador'
+import type { Resultado } from '../api/conta'
 import type { EstadoSala, Sala } from '../dominio/sala'
+import { Insignia } from '../componentes/Insignia'
 import { Combate } from '../componentes/Combate'
+import { BarraRank } from './Ranking'
 import { EscolherTime, Formato } from './BatalhaLivre'
 
 const endereco = (codigo: string) => `${location.origin}${location.pathname}#/online/${codigo}`
 
 export function Online() {
-  const perfil = lojaPerfil.useValor(), on = useOnline(), sala = useSala(on.sala)
+  const conta = lojaConta.useValor(), perfil = lojaPerfil.useValor(), on = useOnline(), sala = useSala(on.sala)
   const { codigo: veio } = useParams(), navegar = useNavigate()
   const temNome = !!perfil.nome.trim()
+  useEffect(() => pararProcura, [])
   const [trocando, setTrocando] = useState(false)
   useEffect(() => { if (temNome) void ligar() }, [temNome])
   useEffect(() => { if (sala && veio) navegar('/online', { replace: true }) }, [sala, veio, navegar])
 
-  if (!temNome || trocando) return <Nome inicial={perfil.nome} convidado={!!veio} pronto={(nome) => { lojaPerfil.mudar((p) => ({ ...p, nome })); setTrocando(false) }} />
+  if (!temNome || (trocando && !conta)) return <Nome inicial={perfil.nome} convidado={!!veio} pronto={(nome) => { lojaPerfil.mudar((p) => ({ ...p, nome })); setTrocando(false) }} />
   if (on.sala && sala && sala.fase !== 'fim') return <NaSala s={on.sala} e={sala} />
   return (
     <main className="pagina online">
-      <header className="topo-pagina"><h1>Batalha online</h1><p>Olá, {perfil.nome}! Passe seu código para um amigo ou digite o dele. Os dois precisam estar com esta página aberta. <button className="ligacao" onClick={() => setTrocando(true)}>Mudar nome</button></p></header>
+      <header className="topo-pagina"><h1>Batalha online</h1><p>Olá, {perfil.nome}! Passe seu código para um amigo ou digite o dele. Os dois precisam estar com esta página aberta.{!conta && <> <button className="ligacao" onClick={() => setTrocando(true)}>Mudar nome</button></>}</p></header>
       {sala?.fase === 'fim' && sala.aviso && <p className="faixa" role="status">{sala.aviso}</p>}
       {on.erro && <p className="faixa" role="alert">{on.erro}</p>}
+      <section className="busca-rival">
+        {conta ? <><div><h2><Insignia pontos={conta.eu.pontos} tam={34} /> Valendo ranking</h2><p>{on.procurando ? 'Procurando outro treinador. Deixe esta página aberta.' : `Você tem ${conta.eu.pontos} pontos. A busca junta você com quem estiver procurando agora.`}</p></div>{on.procurando ? <button className="vazado" onClick={pararProcura}>Parar de procurar</button> : <button className="cheio" onClick={procurar}><Swords size={18} /> Buscar adversário</button>}</>
+          : <><div><h2>Quer subir no ranking?</h2><p>Crie seu treinador para buscar adversários e somar pontos. Sem cadastro, a batalha é amistosa.</p></div><Link className="cheio" to="/ranking">Criar treinador</Link></>}
+        {on.procurando && <span className="radar" aria-hidden="true" />}
+      </section>
       <div className="dois">
         <MeuCodigo codigo={on.rede === 'pronta' ? on.codigo : null} erro={on.rede === 'erro'} />
         <Chamar key={veio ?? ''} inicial={veio ?? ''} pronta={on.rede === 'pronta'} chamando={on.chamando} />
@@ -71,20 +80,28 @@ function Chamar({ inicial, pronta, chamando }: { inicial: string; pronta: boolea
   )
 }
 
+function Pontos({ r }: { r: Resultado }) {
+  const c = lojaConta.useValor()
+  if (r.estado !== 'pronto') return <p className="selo-rank">{r.estado === 'vendo' ? <span className="espera">Confirmando o resultado com o outro lado</span> : r.estado === 'pendente' ? 'O outro lado ainda não confirmou. Se ele sumiu, seus pontos entram em dez minutos.' : r.estado === 'anulada' ? 'Os dois lados contaram resultados diferentes, então a partida não valeu.' : 'Não deu para registrar esta partida no ranking.'}</p>
+  return <div className="ganho"><strong className={r.mudou < 0 ? 'menos' : ''}>{r.mudou > 0 ? `+${r.mudou}` : r.mudou}</strong><BarraRank pontos={c?.eu.pontos ?? r.pontos} />{r.mudou === 0 && <small>Vocês dois já jogaram cinco partidas valendo hoje. Amanhã volta a contar.</small>}</div>
+}
+
 function NaSala({ s, e }: { s: Sala; e: EstadoSala }) {
+  const conta = lojaConta.useValor(), resultado = useOnline().resultado, rankeada = !!conta && !!e.cartao
   const time = atual(lojaTimes.useValor()), placar = lojaPlacar.useValor()
   const { luta } = e
-  useEffect(() => { if (luta) { const imagens = (t: Lutador[]) => t.flatMap((l) => [l.especie, formaDoMec(l.especie, l.mec) ?? l.especie]); adiantar(imagens(luta.inicial.lados[0].time), imagens(luta.inicial.lados[1].time)); tocar('comeca'); scrollTo(0, 0) } }, [luta?.n]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (luta) { const imagens = (t: Lutador[]) => t.flatMap((l) => [l.especie, formaDoMec(l.especie, l.mec) ?? l.especie]); adiantar(imagens(luta.inicial.lados[0].time), imagens(luta.inicial.lados[1].time)); scrollTo(0, 0) } }, [luta?.n]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (e.fase === 'convite') return <main className="pagina"><div className="resultado"><h1>{e.outro} quer batalhar!</h1><p>Se aceitar, vocês escolhem os times e a luta começa.</p><div className="acoes"><button className="cheio" onClick={() => s.aceitar()}>Aceitar desafio</button><button className="vazado" onClick={() => { s.recusar(); sair() }}>Recusar</button></div></div></main>
+  if (e.fase === 'convite') return <main className="pagina"><div className="resultado"><h1>{e.outro} quer batalhar!</h1>{e.cartao && <p className="rival-rank"><Insignia pontos={e.cartao.pontos} tam={30} /> {e.cartao.pontos} pontos, {e.cartao.vitorias} vitórias</p>}<p>Se aceitar, vocês escolhem os times e a luta começa.</p><div className="acoes"><button className="cheio" onClick={() => s.aceitar()}>Aceitar desafio</button><button className="vazado" onClick={() => { s.recusar(); sair() }}>Recusar</button></div></div></main>
   if (e.fase === 'aguardando') return <main className="pagina"><div className="resultado"><h1>Desafio enviado</h1><p className="espera">Esperando a outra pessoa aceitar</p><button className="vazado" onClick={sair}>Cancelar</button></div></main>
   if (e.fase === 'batalha' && luta) {
-    return <main className="pagina em-luta"><div className="portatil"><Combate key={luta.n} inicial={luta.inicial} lance={luta.lance} aoAgir={(a) => s.agir(a)} aoEntrar={(i) => s.entrar(i)} aoFim={() => s.verResultado()} aoDesistir={() => s.desistir()} /></div></main>
+    return <main className="pagina em-luta"><div className="portatil"><Combate key={luta.n} cenario={rankeada ? 'estadio' : undefined} musica="duelo" cartoes={[conta?.eu ?? null, e.cartao]} inicial={luta.inicial} lance={luta.lance} aoAgir={(a) => s.agir(a)} aoEntrar={(i) => s.entrar(i)} aoFim={() => s.verResultado()} aoDesistir={() => s.desistir()} /></div></main>
   }
   const n = e.regras.tamanho, membros = time.membros.slice(0, n), da = membros.length === n
   return (
     <main className="pagina preparo">
       <header className="topo-pagina"><h1>{e.ultimo === 'vitoria' ? `Você venceu ${e.outro}!` : e.ultimo === 'derrota' ? `${e.outro} venceu` : `Você e ${e.outro}`}</h1><p>{e.aviso ? `${e.aviso} ` : ''}{e.ultimo ? `Querem revanche? Escolham os times de novo. Seu placar: ${placar.vitorias} a ${placar.derrotas}.` : 'Escolham os times. A batalha começa quando os dois estiverem prontos.'}</p></header>
+      {e.ultimo && resultado && conta ? <Pontos r={resultado} /> : <p className={`selo-rank${rankeada ? ' vale' : ''}`}>{rankeada ? <><Insignia pontos={e.cartao!.pontos} tam={24} /> Valendo ranking contra {e.outro}, com {e.cartao!.pontos} pontos</> : 'Amistoso: para valer ranking, os dois precisam ter cadastro.'}</p>}
       {e.anfitriao ? <div className="ajustes"><Formato {...e.regras} muda={(r) => s.mudarRegras(r)} /></div> : <p className="faixa">{e.outro} escolheu {n} contra {n}, no nível {e.regras.nivel}, {e.regras.mecanicas ? 'com' : 'sem'} poderes especiais.</p>}
       <div className="confronto">
         {e.meuTime ? <div className="meu-lado pronto"><h2>Você está pronto</h2><p>{time.nome} está escalado.</p><button className="vazado" onClick={() => s.pronto(null)}>Mudar o time</button></div>
