@@ -81,3 +81,16 @@ it('desistir, recusar e queda de conexão', () => {
   p.a.encerrar(null); p.entregar(); expect(p.b.estado).toMatchObject({ fase: 'fim', aviso: 'A conexão com Levy foi encerrada.' })
   const q = par(); q.b.recusar(); q.entregar(); expect(q.a.estado).toMatchObject({ fase: 'fim', aviso: 'O desafio foi recusado.' })
 })
+it('ranking: só vale com os dois cadastrados, e quem fica ganha se o outro some', () => {
+  const c = (nick: string) => ({ nick, mascote: 25, pontos: 1000, vitorias: 0, derrotas: 0, sequencia: 0, posicao: null }), id = '4fdeff9b-85d5-4c4a-99f4-b39cfce822f8'
+  const fila: (() => void)[] = [], liga = (para: () => Sala) => ({ enviar: (m: Mensagem) => { fila.push(() => para().receber(JSON.parse(JSON.stringify(m)) as Mensagem)) }, fechar: () => {} }), anda = () => { while (fila.length) fila.shift()!() }
+  const jogo = (cb: ReturnType<typeof c> | null) => {
+    const b: Sala = new Sala(liga(() => a), 'Ana', false, semear(1), cb), a: Sala = new Sala(liga(() => b), 'Levy', true, semear(2), c('Levy')), ouvi: string[] = []
+    a.aoComecar = () => { if (a.estado.cartao) a.valer(id) }; b.aoValer = (x) => ouvi.push(x); a.aoAbandonarem = () => ouvi.push('sumiu')
+    anda(); b.aceitar(); anda(); a.mudarRegras({ tamanho: 1, nivel: 50, mecanicas: false }); anda(); b.pronto([membro(1)]); a.pronto([membro(4)]); anda()
+    return { a, b, ouvi }
+  }
+  const x = jogo(c('Ana')); expect([x.a.estado.valendo, x.b.estado.valendo, x.ouvi]).toEqual([id, id, [id]]); expect(x.b.estado.cartao?.nick).toBe('Levy')
+  x.a.caiu(); expect(x.ouvi).toEqual([id, 'sumiu'])
+  const y = jogo(null); expect([y.a.estado.valendo, y.b.estado.valendo, y.ouvi]).toEqual([null, null, []])
+})
