@@ -1,6 +1,7 @@
 import { acaoValida, espelhar, iniciar, jogar, substituir, type Acao, type Batalha, type Evento } from './batalha'
 import { montar, type Membro } from './lutador'
 import { membrosValidos } from './times'
+import { cartaoOk, type Cartao } from './ranks'
 import type { Sorte } from './sorte'
 
 /**
@@ -12,11 +13,11 @@ import type { Sorte } from './sorte'
 export interface Canal { enviar: (m: Mensagem) => void; fechar: () => void }
 export interface Regras { tamanho: 1 | 3 | 6; nivel: 50 | 100; mecanicas: boolean }
 export type Mensagem =
-  | { t: 'oi'; nome: string; versao: number } | { t: 'aceito'; nome: string } | { t: 'recusado' } | { t: 'ocupado' }
+  | { t: 'oi'; nome: string; versao: number; cartao?: Cartao | null } | { t: 'aceito'; nome: string; cartao?: Cartao | null } | { t: 'recusado' } | { t: 'ocupado' }
   | { t: 'regras'; regras: Regras } | { t: 'time'; membros: Membro[] | null }
   | { t: 'acao'; turno: number; acao: Acao } | { t: 'entra'; i: number }
-  | { t: 'lance'; luta: number; batalha: Batalha; eventos: Evento[] } | { t: 'desisto' } | { t: 'vivo' }
-export const VERSAO = 2
+  | { t: 'lance'; luta: number; batalha: Batalha; eventos: Evento[] } | { t: 'desisto' } | { t: 'rank'; id: string } | { t: 'vivo' }
+export const VERSAO = 3
 
 export interface Lance { k: number; batalha: Batalha; eventos: Evento[] }
 export interface EstadoSala {
@@ -31,6 +32,10 @@ export interface EstadoSala {
   /** Resultado da última batalha, para mostrar enquanto preparam a revanche */
   ultimo: 'vitoria' | 'derrota' | null
   aviso: string | null
+  /** Cadastro do outro jogador, se ele entrou na conta */
+  cartao: Cartao | null
+  /** Número da partida no ranking; null é amistoso */
+  valendo: string | null
 }
 const limpar = (n: unknown) => (typeof n === 'string' ? n.replace(/\s+/g, ' ').trim().slice(0, 12) : '') || 'Treinador'
 const regrasOk = (r: Regras) => !!r && [1, 3, 6].includes(r.tamanho) && [50, 100].includes(r.nivel) && typeof r.mecanicas === 'boolean'
@@ -49,17 +54,26 @@ export class Sala {
   /** Avisado uma vez por batalha, inclusive por desistência */
   aoAcabar: (r: 'vitoria' | 'derrota') => void = () => {}
 
-  constructor(canal: Canal, nome: string, anfitriao: boolean, sorte: Sorte = Math.random) {
+  /** Só no anfitrião: a batalha começou, dá para pedir um número ao ranking */
+  aoComecar: () => void = () => {}
+  /** Só em quem foi chamado: o anfitrião mandou o número da partida */
+  aoValer: (id: string) => void = () => {}
+  /** O outro sumiu no meio da batalha */
+  aoAbandonarem: () => void = () => {}
+  private cartao: Cartao | null
+
+  constructor(canal: Canal, nome: string, anfitriao: boolean, sorte: Sorte = Math.random, cartao: Cartao | null = null) {
+    this.cartao = cartao
     this.canal = canal; this.nome = limpar(nome); this.sorte = sorte
-    this.estado = { fase: 'aguardando', anfitriao, outro: '', regras: { tamanho: 3, nivel: 50, mecanicas: true }, meuTime: null, outroPronto: false, luta: null, ultimo: null, aviso: null }
-    if (anfitriao) canal.enviar({ t: 'oi', nome: this.nome, versao: VERSAO })
+    this.estado = { fase: 'aguardando', anfitriao, outro: '', regras: { tamanho: 3, nivel: 50, mecanicas: true }, meuTime: null, outroPronto: false, luta: null, ultimo: null, aviso: null, cartao: null, valendo: null }
+    if (anfitriao) canal.enviar({ t: 'oi', nome: this.nome, versao: VERSAO, cartao })
   }
   assinar = (f: () => void) => { this.ouvintes.add(f); return () => { this.ouvintes.delete(f) } }
   ler = () => this.estado
   private muda(e: Partial<EstadoSala>) { this.estado = { ...this.estado, ...e }; this.ouvintes.forEach((f) => f()) }
 
   /* ---------- O que a tela pede ---------- */
-  aceitar() { if (this.estado.fase !== 'convite') return; this.canal.enviar({ t: 'aceito', nome: this.nome }); this.muda({ fase: 'preparo' }) }
+  aceitar() { if (this.estado.fase !== 'convite') return; this.canal.enviar({ t: 'aceito', nome: this.nome, cartao: this.cartao }); this.muda({ fase: 'preparo' }) }
   recusar() { this.canal.enviar({ t: 'recusado' }); this.encerrar(null) }
   mudarRegras(regras: Regras) {
     if (!this.estado.anfitriao || this.estado.fase !== 'preparo') return
@@ -83,12 +97,13 @@ export class Sala {
     if (!this.estado.anfitriao) { this.canal.enviar({ t: 'entra', i }); return }
     this.escolheu(0, i)
   }
+  valer(id: string) { if (!this.estado.anfitriao || this.estado.fase !== 'batalha') return; this.canal.enviar({ t: 'rank', id }); this.muda({ valendo: id }) }
   desistir() { if (this.estado.fase !== 'batalha') return; this.canal.enviar({ t: 'desisto' }); this.acabou('derrota', null) }
   /** A tela terminou de mostrar a última cena: volta para o preparo, pronta para a revanche. */
   verResultado() { const l = this.estado.luta; const b = l?.lance?.batalha; if (b?.fim) this.acabou(b.fim, null) }
   encerrar(aviso: string | null) { if (this.estado.fase === 'fim') return; this.muda({ fase: 'fim', aviso, luta: null }); this.canal.fechar() }
   /** A conexão caiu do outro lado. */
-  caiu() { if (this.estado.fase !== 'fim') this.muda({ fase: 'fim', luta: null, aviso: this.estado.aviso ?? `A conexão com ${this.estado.outro || 'a outra pessoa'} foi encerrada.` }) }
+  caiu() { if (this.estado.fase === 'batalha') this.aoAbandonarem(); if (this.estado.fase !== 'fim') this.muda({ fase: 'fim', luta: null, aviso: this.estado.aviso ?? `A conexão com ${this.estado.outro || 'a outra pessoa'} foi encerrada.` }) }
 
   /* ---------- O que chega do outro lado ---------- */
   receber(m: Mensagem) {
@@ -98,8 +113,8 @@ export class Sala {
       case 'oi':
         if (e.anfitriao || e.outro) return
         if (m.versao !== VERSAO) { this.encerrar('Vocês estão com versões diferentes. Recarreguem a página.'); return }
-        this.muda({ fase: 'convite', outro: limpar(m.nome) }); return
-      case 'aceito': if (e.anfitriao && e.fase === 'aguardando') this.muda({ fase: 'preparo', outro: limpar(m.nome) }); return
+        this.muda({ fase: 'convite', outro: limpar(m.nome), cartao: cartaoOk(m.cartao) ? m.cartao : null }); return
+      case 'aceito': if (e.anfitriao && e.fase === 'aguardando') this.muda({ fase: 'preparo', outro: limpar(m.nome), cartao: cartaoOk(m.cartao) ? m.cartao : null }); return
       case 'recusado': this.encerrar('O desafio foi recusado.'); return
       case 'ocupado': this.encerrar('Essa pessoa já está em outra sala. Tente daqui a pouco.'); return
       case 'regras': if (!e.anfitriao && regrasOk(m.regras) && e.fase !== 'batalha') this.muda({ regras: m.regras, meuTime: null, outroPronto: false }); return
@@ -114,10 +129,11 @@ export class Sala {
       case 'entra': if (e.anfitriao) this.escolheu(1, m.i); return
       case 'lance': {
         if (e.anfitriao || !m.batalha || !Array.isArray(m.eventos)) return
-        if (e.luta?.n !== m.luta) this.muda({ fase: 'batalha', luta: { n: m.luta, inicial: m.batalha, lance: null }, ultimo: null })
+        if (e.luta?.n !== m.luta) this.muda({ fase: 'batalha', luta: { n: m.luta, inicial: m.batalha, lance: null }, ultimo: null, valendo: null })
         else this.muda({ luta: { ...e.luta, lance: { k: ++this.k, batalha: m.batalha, eventos: m.eventos } } })
         return
       }
+      case 'rank': if (!e.anfitriao && e.fase === 'batalha' && !e.valendo && this.cartao && typeof m.id === 'string' && /^[0-9a-f-]{36}$/.test(m.id)) { this.muda({ valendo: m.id }); this.aoValer(m.id) } return
       case 'desisto': if (e.fase === 'batalha') this.acabou('vitoria', `${e.outro} desistiu da batalha.`); return
     }
   }
@@ -131,7 +147,8 @@ export class Sala {
     const n = (luta?.n ?? this.n) + 1
     this.n = n
     this.canal.enviar({ t: 'lance', luta: n, batalha: espelhar(this.b, []).batalha, eventos: [] })
-    this.muda({ fase: 'batalha', luta: { n, inicial: this.b, lance: null }, ultimo: null })
+    this.muda({ fase: 'batalha', luta: { n, inicial: this.b, lance: null }, ultimo: null, valendo: null })
+    this.aoComecar()
   }
   private n = 0
   private resolver() {

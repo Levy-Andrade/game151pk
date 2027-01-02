@@ -8,7 +8,6 @@ import { distribuir, formaDoMec, nomeMec } from '../dominio/mecanicas'
 import type { Lance, Regras } from '../dominio/sala'
 import { CAMPEOES, TAMANHOS, atual, lojaEscolha, lojaPlacar, lojaTimes, mudarAtual, rivalSurpresa, type Escolha, type Time } from '../dominio/times'
 import { adiantar } from '../api/pokeapi'
-import { tocar } from '../api/som'
 import { Combate } from '../componentes/Combate'
 import { Sprite } from '../componentes/basicos'
 
@@ -50,7 +49,6 @@ export function BatalhaLivre() {
     const deles = campeao ? distribuir(campeao.time.slice(0, c.tamanho).map(membro), Math.random) : outroTime ? outroTime.membros.slice(0, c.tamanho) : distribuir(rivalSurpresa(meus, Math.random), Math.random)
     const imagens = (x: typeof meus) => x.flatMap((m) => [m.id, (c.mecanicas && formaDoMec(m.id, m.mec)) || m.id])
     adiantar(imagens(meus), imagens(deles))
-    tocar('comeca')
     setFim(null)
     setLuta((l) => ({ n: (l?.n ?? 0) + 1, lance: null, inicial: iniciar({ nome: 'Você', time: montar(meus, c.nivel, c.mecanicas) }, { nome: campeao?.nome ?? outroTime?.nome ?? 'Rival', time: montar(deles, c.nivel, c.mecanicas) }) }))
     scrollTo(0, 0)
@@ -65,7 +63,6 @@ export function BatalhaLivre() {
   const entrar = (i: number) => { const b = luta!.lance!.batalha; const r = substituir(b, [i, b.precisaTrocar[1] ? melhorTroca(b, 1) : null]); contar(() => r) }
   function acabou(venceu: boolean) {
     lojaPlacar.mudar((p) => (venceu ? { ...p, vitorias: p.vitorias + 1 } : { ...p, derrotas: p.derrotas + 1 }))
-    if (venceu) tocar('vence')
     const b = luta!.lance?.batalha ?? luta!.inicial
     setFim({ ...b, fim: venceu ? 'vitoria' : 'derrota' })
   }

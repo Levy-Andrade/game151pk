@@ -1,6 +1,8 @@
 # Pokédex LAZ
 
-Projeto de fã com todos os 1.025 Pokémon, de Kanto a Paldea: Pokédex, montagem de times e batalha online por código. LAZ vem de Levy, Andrade e Zynk. Feito com React e TypeScript, com dados da [PokéAPI](https://pokeapi.co).
+Jogo de fã com todos os 1.025 Pokémon, de Kanto a Paldea: batalha online com ranking, Pokédex e montagem de times. Feito por [Levy Andrade](https://portif-lio-levy-andrade.vercel.app/) por nostalgia de infância, com React, TypeScript e dados da [PokéAPI](https://pokeapi.co). É um projeto de estudo, sem fins comerciais.
+
+**Jogar:** https://poke-arena-laz.vercel.app
 
 - **Pokédex:** busca por nome, número, região, tipo e jogo; ficha com fraquezas, golpes e som.
 - **Onde encontrar:** em 24 jogos, de Red e Blue a Legends: Z-A, com lugar, método, nível, chance, horário, clima e exclusivos de versão. Diga qual jogo você está jogando e a Pokédex inteira se ajusta.
@@ -8,6 +10,9 @@ Projeto de fã com todos os 1.025 Pokémon, de Kanto a Paldea: Pokédex, montage
 - **Times:** até 12 times de seis, com ordem e quatro golpes à sua escolha entre os que o Pokémon aprende.
 - **Online:** cada pessoa tem um código. Passe o seu, ou mande o link, e batalhem em 1, 3 ou 6 contra o mesmo número.
 - **Poderes especiais:** Mega Evolução, Dynamax ou Gigantamax, Terastal e Golpe Z. Cada Pokémon leva um, usa uma vez por batalha, e o time só pode ter um de cada.
+- **Ranking:** cadastro com nome e senha, busca de adversário e pontos que sobem e descem, de Novato a Lenda.
+- **Cenários e animações:** oito cenários em pixel, um efeito para cada tipo de golpe e cenas próprias para Mega, Dynamax, Terastal e Golpe Z, tudo desenhado por código.
+- **Trilha original:** três músicas e uma fanfarra, tocadas nota por nota pelo navegador.
 - **Treino:** contra o computador, um rival surpresa ou times inspirados nos campeões de cada região.
 
 ## Como rodar
@@ -29,7 +34,9 @@ npm run dev
 
 ## Publicar na Vercel
 
-Importe o repositório e clique em Deploy. Não precisa de banco de dados nem de variável de ambiente.
+Importe o repositório, escolha a pasta `pokedex-laz` em Root Directory e clique em Deploy.
+
+O ranking usa um projeto [Supabase](https://supabase.com). Para ter o seu, rode `supabase/ranking.sql` no SQL Editor e defina `VITE_BANCO_URL` e `VITE_BANCO_CHAVE` (a chave pública). Sem o banco, todo o resto do jogo funciona.
 
 ## Como funciona a batalha online
 
@@ -43,6 +50,15 @@ Limites: os dois precisam estar com a página aberta; recarregar encerra a batal
 
 Para usar um [servidor PeerJS próprio](https://github.com/peers/peerjs-server), defina `VITE_PEER_HOST`, `VITE_PEER_PORT` e `VITE_PEER_PATH`.
 
+## Como funciona o ranking
+
+- As tabelas ficam num esquema que a API não mostra. O site só chama funções, com a chave pública.
+- A senha é guardada com bcrypt e a sessão, só como hash. Cinco senhas erradas bloqueiam o nome por cinco minutos.
+- Os dois jogadores informam o resultado. Se alguém admite a derrota, vale na hora; se os dois dizem que venceram, a partida é anulada; se o perdedor some, vale depois de dez minutos.
+- Os pontos seguem a conta do xadrez (Elo). A mesma dupla só vale ponto cinco vezes por dia.
+
+Limite: como a batalha roda nos navegadores, isso segura trapaça comum, não alguém decidido a fraudar.
+
 ## Como o código está dividido
 
 ```
@@ -54,7 +70,10 @@ src/dominio/              regras, sem nada de tela
   mecanicas.ts            Mega, Dynamax, Terastal e Golpe Z: regras e golpes
   times.ts                times salvos e validação
   ia.ts                   como o computador escolhe
-src/api/                  PokéAPI (com cache no navegador), conexão online e sons
+  ranks.ts                posições do ranking
+src/cena/                 cenários, efeitos dos golpes e roteiro das cenas
+src/api/                  PokéAPI (com cache no navegador), conexão online, conta, sons e trilha
+supabase/ranking.sql      tabelas e funções do ranking
 src/componentes/          tela de combate e peças comuns
 src/telas/                as páginas
 ```
@@ -77,7 +96,7 @@ Ficam de fora: Tera Raids, distribuições e eventos por tempo limitado. "Só po
 ## Histórico
 
 1. **Pokémon Battle Arena:** Charizard contra Pikachu, com servidor em Java (Spring Boot).
-2. **Zynk Arena:** os 151 de Kanto e uma jornada com mapa.
+2. **Arena:** os 151 de Kanto e uma jornada com mapa.
 3. **Pokédex LAZ:** todas as regiões e batalha entre duas pessoas.
 
 ## Créditos

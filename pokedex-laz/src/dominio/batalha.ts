@@ -48,7 +48,7 @@ export type Acao = { tipo: 'golpe'; i: number; mec?: true } | { tipo: 'trocar'; 
 export type Evento =
   /** `outro` é a mesma frase vista pelo lado 1 */
   | { e: 'texto'; t: string; outro: string }
-  | { e: 'golpe'; lado: L; tipo: Tipo; fisico: boolean; dano: boolean; especial?: 'z' | 'max' }
+  | { e: 'golpe'; lado: L; tipo: Tipo; fisico: boolean; dano: boolean; especial?: 'z' | 'max'; nome: string; alvo: 'eu' | 'outro' }
   | { e: 'vida'; lado: L; hp: number; tom: 'dano' | 'cura' }
   | { e: 'status'; lado: L; status: Status | null }
   | { e: 'entra'; lado: L; i: number; hp: number; max: number; especie: number; tera: Tipo | null; status: Status | null }
@@ -336,7 +336,7 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
         if (segurou) d = Math.max(1, Math.floor(d / 4))
         d = Math.min(d, alvo.hp)
         if (g.esp === 'poupa' && d >= alvo.hp) d = alvo.hp - 1
-        ev.push({ e: 'golpe', lado: l, tipo: g.tipo, fisico: !!g.fis, dano: true, especial: g.especial })
+        ev.push({ e: 'golpe', lado: l, tipo: g.tipo, fisico: !!g.fis, dano: true, especial: g.especial, nome: g.nome, alvo: 'outro' })
         vida(o, alvo.hp - d, 'dano')
         ele.vol.levou = { d: d + (ele.vol.levou?.d ?? 0), fis: !!g.fis }
         total += d; foi++; critou ||= critico
@@ -371,7 +371,7 @@ export function jogar(original: Batalha, minha: Acao, dele: Acao, sorte: Sorte):
     }
 
     /* Golpes sem dano */
-    ev.push({ e: 'golpe', lado: l, tipo: g.tipo, fisico: false, dano: false })
+    ev.push({ e: 'golpe', lado: l, tipo: g.tipo, fisico: false, dano: false, nome: g.nome, alvo: g.proprio || g.cura || (!g.status && !g.altera && g.esp !== 'transformar') ? 'eu' : 'outro' })
     switch (g.esp) {
       case 'nada': diz('Mas nada aconteceu!'); return
       case 'neblina': b.lados.forEach((x) => { x.vol.estagios = novoVolatil().estagios }); diz('Todas as mudanças de atributo sumiram!'); return
