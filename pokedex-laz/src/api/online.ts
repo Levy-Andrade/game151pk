@@ -2,13 +2,14 @@ import { useSyncExternalStore } from 'react'
 import type { DataConnection, Peer, PeerOptions } from 'peerjs'
 import { criarLoja } from '../dominio/loja'
 import { lojaPlacar } from '../dominio/times'
+import { contarResultado, criarPartida, entrarNaPartida, lojaConta, pararDeProcurar, procurarRival, type Resultado } from './conta'
 import { tocar } from './som'
 import { Sala, type Canal, type Mensagem } from '../dominio/sala'
 
 /**
  * Liga dois navegadores direto um no outro (WebRTC, com a biblioteca PeerJS).
  * O servidor público do PeerJS só apresenta os dois pelo código; a batalha não passa por ele
- * e não existe banco de dados. Para usar um servidor próprio, veja o README.
+ * O ranking é à parte (conta.ts): só guarda quem venceu. Para usar um servidor próprio, veja o README.
  */
 const PREFIXO = 'pokedex-laz-'
 const LETRAS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
@@ -19,8 +20,8 @@ export const codigoValido = (t: string) => t.length === 5 && [...t].every((c) =>
 export interface Perfil { nome: string; codigo: string }
 export const lojaPerfil = criarLoja<Perfil>('pokedex-laz:perfil', () => ({ nome: '', codigo: '' }), (v): v is Perfil => typeof (v as Perfil)?.nome === 'string' && typeof (v as Perfil)?.codigo === 'string')
 
-export interface Online { rede: 'desligada' | 'ligando' | 'pronta' | 'erro'; codigo: string; sala: Sala | null; chamando: string | null; erro: string | null }
-let estado: Online = { rede: 'desligada', codigo: '', sala: null, chamando: null, erro: null }
+export interface Online { rede: 'desligada' | 'ligando' | 'pronta' | 'erro'; codigo: string; sala: Sala | null; chamando: string | null; erro: string | null; procurando: boolean; resultado: Resultado | null }
+let estado: Online = { rede: 'desligada', codigo: '', sala: null, chamando: null, erro: null, procurando: false, resultado: null }
 const ouvintes = new Set<() => void>()
 const muda = (e: Partial<Online>) => { estado = { ...estado, ...e }; ouvintes.forEach((f) => f()) }
 export const useOnline = () => useSyncExternalStore((f) => { ouvintes.add(f); return () => { ouvintes.delete(f) } }, () => estado)
@@ -51,6 +52,7 @@ export async function ligar() {
   /* O servidor de encontro caiu: a batalha em andamento continua, e o código volta sozinho */
   p.on('disconnected', () => { if (peer === p && !p.destroyed) setTimeout(() => { if (peer === p && p.disconnected && !p.destroyed) p.reconnect() }, 2000) })
   p.on('error', (e) => {
+    if (e.type === 'peer-unavailable' && estado.procurando) { muda({ chamando: null }); return }
     if (e.type === 'peer-unavailable') { estado.sala?.encerrar(null); muda({ chamando: null, sala: null, erro: `Ninguém com o código ${estado.chamando ?? ''} está online agora. Peça para a pessoa abrir esta página e confira as letras.` }); return }
     if (e.type === 'unavailable-id') {
       /* Página recarregada há pouco ou aberta em outra aba: tenta de novo e, se não der, usa outro código */
@@ -68,18 +70,48 @@ export async function ligar() {
 function juntar(c: DataConnection, anfitriao: boolean) {
   let visto = Date.now(), pulso = 0
   const canal: Canal = { enviar: (m) => { if (c.open) void c.send(m) }, fechar: () => { clearInterval(pulso); setTimeout(() => c.close(), 300) } }
-  const sala = new Sala(canal, lojaPerfil.ler().nome, anfitriao)
-  sala.aoAcabar = (r) => { lojaPlacar.mudar((p) => (r === 'vitoria' ? { ...p, vitorias: p.vitorias + 1 } : { ...p, derrotas: p.derrotas + 1 })); if (r === 'vitoria') tocar('vence') }
+  const sala = new Sala(canal, lojaPerfil.ler().nome, anfitriao, Math.random, lojaConta.ler()?.eu ?? null)
+  sala.aoAcabar = (r) => { lojaPlacar.mudar((p) => (r === 'vitoria' ? { ...p, vitorias: p.vitorias + 1 } : { ...p, derrotas: p.derrotas + 1 })); contar(sala.ler().valendo, r === 'vitoria') }
+  sala.aoComecar = () => { muda({ resultado: null }); if (lojaConta.ler() && sala.ler().cartao) void criarPartida().then((id) => { if (id) sala.valer(id) }) }
+  sala.aoValer = (id) => { muda({ resultado: null }); void entrarNaPartida(id) }
+  sala.aoAbandonarem = () => contar(sala.ler().valendo, true)
+  /* Veio da busca de adversário: os dois já disseram que querem jogar */
+  if (estado.procurando && !anfitriao) sala.assinar(() => { if (sala.ler().fase === 'convite') queueMicrotask(() => sala.aceitar()) })
   pulso = window.setInterval(() => { canal.enviar({ t: 'vivo' }); if (Date.now() - visto > 20000) { sala.caiu(); canal.fechar() } }, 4000)
   c.on('data', (m) => { visto = Date.now(); sala.receber(m as Mensagem) })
   c.on('close', () => { clearInterval(pulso); sala.caiu() })
   c.on('error', () => { clearInterval(pulso); sala.caiu() })
-  muda({ sala, chamando: null, erro: null })
+  muda({ sala, chamando: null, erro: null, procurando: false })
 }
+function contar(id: string | null, venceu: boolean) {
+  if (!id) { muda({ resultado: null }); return }
+  const antes = lojaConta.ler()?.eu.pontos ?? 0
+  muda({ resultado: { estado: 'vendo' } })
+  void contarResultado(id, venceu).then((resultado) => { muda({ resultado }); if (resultado.estado === 'pronto' && resultado.pontos > antes) tocar('sobe') })
+}
+/** Fila do ranking: pergunta de tempos em tempos se apareceu alguém. */
+export function procurar() {
+  if (estado.procurando || !lojaConta.ler()) return
+  muda({ procurando: true, erro: null })
+  void ligar()
+  const ver = async () => {
+    if (!estado.procurando) return
+    if (estado.rede === 'erro') { muda({ procurando: false }); return }
+    if (estado.rede === 'pronta' && !estado.chamando && !estado.sala) {
+      const r = await procurarRival(estado.codigo)
+      if (!estado.procurando || estado.sala) return
+      if (r.erro) { muda({ procurando: false, erro: r.erro }); return }
+      if (r.achou) desafiar(r.achou)
+    }
+    setTimeout(() => void ver(), 3000)
+  }
+  void ver()
+}
+export function pararProcura() { if (!estado.procurando) return; muda({ procurando: false, chamando: null }); pararDeProcurar() }
 function chegou(c: DataConnection) {
   c.on('open', () => {
     const s = estado.sala?.ler()
-    if ((s && s.fase !== 'fim') || estado.chamando) { void c.send({ t: 'ocupado' } satisfies Mensagem); setTimeout(() => c.close(), 500); return }
+    if ((s && s.fase !== 'fim') || (estado.chamando && !estado.procurando)) { void c.send({ t: 'ocupado' } satisfies Mensagem); setTimeout(() => c.close(), 500); return }
     juntar(c, false)
   })
 }
