@@ -36,33 +36,3 @@ export function Janela({ titulo, aoFechar, children, larga }: { titulo: string; 
     </dialog>
   )
 }
-
-/** Vaga-lumes em pixel no fundo de todas as telas. */
-export function Fundo() {
-  const ref = useRef<HTMLCanvasElement>(null)
-  useEffect(() => {
-    const c = ref.current, x = c?.getContext('2d')
-    if (!c || !x) return
-    const parado = matchMedia('(prefers-reduced-motion: reduce)').matches
-    const cores = ['#8b4dff', '#5dea9a', '#ffffff', '#5b2fb8']
-    const luzes = Array.from({ length: 46 }, (_, i) => ({ x: (i * 137.5) % 1000 / 1000, y: (i * 71.3) % 1000 / 1000, v: 0.004 + (i % 7) * 0.0016, f: i, c: cores[i % 4]!, t: 1 + (i % 3) }))
-    let id = 0, antes = 0
-    const mede = () => { c.width = Math.ceil(innerWidth / 3); c.height = Math.ceil(innerHeight / 3); if (parado) quadro(0) }
-    const quadro = (t: number) => {
-      if (!parado) id = requestAnimationFrame(quadro)
-      if (t - antes < 50 && t) return
-      const d = Math.min(0.1, (t - antes) / 1000); antes = t
-      x.clearRect(0, 0, c.width, c.height)
-      for (const l of luzes) {
-        l.y -= l.v * d * 6; if (l.y < 0) l.y = 1
-        x.globalAlpha = 0.06 + 0.26 * Math.max(0, Math.sin(t / 900 + l.f))
-        x.fillStyle = l.c
-        x.fillRect(Math.round((l.x + Math.sin(t / 2600 + l.f) * 0.012) * c.width), Math.round(l.y * c.height), l.t, l.t)
-      }
-    }
-    mede(); addEventListener('resize', mede)
-    if (!parado) id = requestAnimationFrame(quadro)
-    return () => { cancelAnimationFrame(id); removeEventListener('resize', mede) }
-  }, [])
-  return <canvas ref={ref} className="fundo" aria-hidden="true" />
-}
