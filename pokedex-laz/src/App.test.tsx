@@ -63,3 +63,14 @@ it('escolher o jogo filtra a Pokédex e vale na ficha', async () => {
   await userEvent.selectOptions(screen.getByLabelText('Estou jogando'), 'Todos')
   expect(await screen.findByText(/Dá para conseguir em/)).toBeInTheDocument()
 }, 30000)
+it('ranking fora do ar não quebra a página, e quem criou aparece', async () => {
+  abrir('/ranking')
+  expect(screen.getByRole('heading', { name: 'Crie seu treinador' })).toBeInTheDocument()
+  vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('sem rede'))))
+  await userEvent.type(screen.getByLabelText('Nome de treinador'), 'Levy'); await userEvent.type(screen.getByLabelText('Senha'), 'segredo1')
+  await userEvent.click(screen.getByRole('button', { name: 'Criar e entrar' }))
+  expect(await screen.findByText(/Não consegui falar com o ranking/)).toBeInTheDocument()
+  location.hash = '/criador'
+  expect(await screen.findByText('Levy de Andrade')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: /Ver portfólio/ })).toHaveAttribute('href', expect.stringContaining('levy-andrade'))
+})
